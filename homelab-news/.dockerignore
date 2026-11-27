@@ -1,5 +1,7 @@
 data/
 tests/
+reader/node_modules/
+reader/dist/
 __pycache__/
 **/__pycache__/
 *.pyc

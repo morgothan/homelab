@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from articles import SECTION_ORDER
 from config import (
     ARCHIVE_DIR, ARCHIVE_INDEX, READER_FEED_FILE, ROLLING_FILE,
-    SEARCH_INDEX_FILE, TODAY_FILE,
+    SEARCH_INDEX_FILE, SITE_NAME, TODAY_FILE,
 )
 from privacy import redact_data
 from reader import project_edition
@@ -29,10 +29,6 @@ import storage
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/reader")
-
-# The publication name is part of the reader's visual identity, independent of
-# the legacy ``SITE_NAME`` used by the classic HTML masthead.
-READER_SITE_NAME = "The Sketchy As Fuckistan Times"
 
 FEED_LIMIT_MAX = 30
 SEARCH_LIMIT_MAX = 50
@@ -169,7 +165,7 @@ def _cache_headers(max_age: int | None) -> dict[str, str]:
 def meta():
     """Return the publication name and ordered section list."""
     return JSONResponse(
-        {"site_name": READER_SITE_NAME, "sections": list(SECTION_ORDER)},
+        {"site_name": SITE_NAME, "sections": list(SECTION_ORDER)},
         headers=_cache_headers(300),
     )
 

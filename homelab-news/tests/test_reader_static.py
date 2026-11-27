@@ -1,0 +1,93 @@
+"""FastAPI serving for the Solid reader client (shell, assets, API precedence)."""
+
+import importlib
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import web
+
+SHELL = (
+    "<!DOCTYPE html><html><head><title>The Sketchy As Fuckistan Times</title>"
+    '<script type="module" src="/reader/assets/app-deadbeef.js"></script>'
+    "</head><body></body></html>"
+)
+
+
+def _write(path, text):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+class ReaderStaticTests(unittest.TestCase):
+    """Point READER_STATIC_DIR at a fixture build, then exercise the mount."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        _write(os.path.join(cls.tmp, "index.html"), SHELL)
+        assets = os.path.join(cls.tmp, "assets")
+        os.makedirs(assets)
+        _write(os.path.join(assets, "app-deadbeef.js"), "console.log('reader');\n")
+        cls.previous_static_dir = os.environ.get("READER_STATIC_DIR")
+        os.environ["READER_STATIC_DIR"] = cls.tmp
+        cls.web = importlib.reload(web)
+        cls.client = TestClient(cls.web.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.previous_static_dir is None:
+            os.environ.pop("READER_STATIC_DIR", None)
+        else:
+            os.environ["READER_STATIC_DIR"] = cls.previous_static_dir
+        importlib.reload(web)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_bare_mount_path_redirects_to_slash(self):
+        response = self.client.get("/reader", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        self.assertEqual(response.headers["location"], "/reader/")
+
+    def test_shell_served_at_mount_root(self):
+        response = self.client.get("/reader/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+        self.assertIn("The Sketchy As Fuckistan Times", response.text)
+        self.assertEqual(response.headers.get("cache-control"), "no-cache")
+
+    def test_shell_served_for_client_routes(self):
+        for path in ("/reader/archive", "/reader/current"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.text, SHELL)
+
+    def test_assets_served_with_immutable_cache(self):
+        response = self.client.get("/reader/assets/app-deadbeef.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "console.log('reader');\n")
+        self.assertEqual(
+            response.headers.get("cache-control"),
+            "public, max-age=31536000, immutable",
+        )
+
+    def test_missing_asset_is_not_masked_by_shell(self):
+        response = self.client.get("/reader/assets/missing.js")
+        self.assertEqual(response.status_code, 404)
+
+    def test_reader_api_is_not_shadowed(self):
+        response = self.client.get("/api/reader/meta")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("application/json", response.headers["content-type"])
+        self.assertIn("sections", response.json())
+        self.assertEqual(response.json()["site_name"], "The Sketchy As Fuckistan Times")
+
+
+if __name__ == "__main__":
+    unittest.main()

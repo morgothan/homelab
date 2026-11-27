@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
@@ -10,7 +11,8 @@ from urllib.parse import quote
 from html import escape as _h
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from config import (
     ARCHIVE_DIR, ARCHIVE_INDEX, EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE,
@@ -51,6 +53,42 @@ log = logging.getLogger(__name__)
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(reader_api_router)
 app.include_router(reader_ops_router)
+
+# The Solid reader client is built into /reader-static (outside /app, so a
+# source-mounted test run does not hide the build). It is served at /reader/
+# as a preview until the Task 12 cutover to "/".
+READER_STATIC_DIR = os.getenv("READER_STATIC_DIR", "/reader-static")
+_READER_INDEX = os.path.join(READER_STATIC_DIR, "index.html")
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """StaticFiles that marks hashed build assets as permanently cacheable."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+if os.path.isfile(_READER_INDEX):
+    _reader_assets = os.path.join(READER_STATIC_DIR, "assets")
+    if os.path.isdir(_reader_assets):
+        app.mount(
+            "/reader/assets",
+            ImmutableStaticFiles(directory=_reader_assets),
+            name="reader-assets",
+        )
+
+    @app.get("/reader", include_in_schema=False)
+    async def reader_root():
+        """Redirect the bare mount path so relative links resolve under /reader/."""
+        return RedirectResponse(url="/reader/", status_code=308)
+
+    @app.get("/reader/{path:path}", include_in_schema=False)
+    async def reader_shell(path: str):
+        """Serve the client shell for any non-asset path under /reader/."""
+        return FileResponse(_READER_INDEX, headers={"Cache-Control": "no-cache"})
 
 
 def load_redacted(path):
