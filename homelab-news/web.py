@@ -40,6 +40,7 @@ from security import (
 )
 from containers import get_container_status, get_container_status_async
 from runtime import configure_logging
+from reader_api import router as reader_api_router
 
 # Configured at import time (not under __main__) because `web:app` is launched
 # via uvicorn, not as a script; preserves the module's non-standard format.
@@ -47,6 +48,7 @@ configure_logging(fmt="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(reader_api_router)
 
 
 def load_redacted(path):

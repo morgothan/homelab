@@ -1,0 +1,264 @@
+"""Read-only news reader API.
+
+Serves the SPA and classic pages from the pre-built reader feed index. Feed and
+archive requests never open per-day archive files; the feed file is the single
+source for published editions. Search is the only endpoint that needs the
+archive directory, because its FTS index is built from article text there.
+
+This module deliberately does not import ``web``: web includes this router, so
+importing it back would be circular.
+"""
+
+import logging
+import os
+from datetime import date as calendar_date, datetime, timedelta, timezone
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
+
+from articles import SECTION_ORDER
+from config import (
+    ARCHIVE_DIR, ARCHIVE_INDEX, READER_FEED_FILE, ROLLING_FILE,
+    SEARCH_INDEX_FILE, TODAY_FILE,
+)
+from privacy import redact_data
+from reader import project_edition
+from search import ensure_index, search_archive, search_current_articles
+import storage
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/reader")
+
+# The publication name is part of the reader's visual identity, independent of
+# the legacy ``SITE_NAME`` used by the classic HTML masthead.
+READER_SITE_NAME = "The Sketchy As Fuckistan Times"
+
+FEED_LIMIT_MAX = 30
+SEARCH_LIMIT_MAX = 50
+_DAY_KEYS = ("date", "built_at", "generation_status", "lead", "sections", "investigations")
+
+_feed_cache: tuple[str, int | None, dict] | None = None
+
+
+def _load_redacted(path):
+    """Load JSON from PATH with credential redaction applied."""
+    return redact_data(storage.load_json(path))
+
+
+def _valid_date(value: str) -> bool:
+    """Return True when VALUE is a strict ``YYYY-MM-DD`` calendar date."""
+    if len(value) != 10 or value[4] != "-" or value[7] != "-":
+        return False
+    try:
+        calendar_date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _load_feed() -> dict:
+    """Return the reader feed, reloading it only when its mtime changes."""
+    global _feed_cache
+    try:
+        stamp = os.stat(READER_FEED_FILE).st_mtime_ns
+    except OSError:
+        stamp = None
+    if _feed_cache is not None and _feed_cache[0] == READER_FEED_FILE and _feed_cache[1] == stamp:
+        return _feed_cache[2]
+    data = _load_redacted(READER_FEED_FILE)
+    if not isinstance(data, dict):
+        data = {"editions": []}
+    _feed_cache = (READER_FEED_FILE, stamp, data)
+    return data
+
+
+def _reader_view(edition: dict) -> dict:
+    """Whitelist one feed edition to the reader-facing projection shape."""
+    return {key: edition.get(key) for key in _DAY_KEYS}
+
+
+def _editions() -> list[dict]:
+    """Return feed editions newest-first, deduplicated by date."""
+    editions = []
+    seen = set()
+    for item in _load_feed().get("editions") or []:
+        if not isinstance(item, dict):
+            continue
+        edition = _reader_view(item)
+        edition_date = str(edition.get("date") or "")
+        if not _valid_date(edition_date) or edition_date in seen:
+            continue
+        seen.add(edition_date)
+        editions.append(edition)
+    editions.sort(key=lambda edition: edition["date"], reverse=True)
+    return editions
+
+
+def _record_date(record: dict) -> str:
+    """Return the edition date from an archive record or live today document."""
+    candidate = str(record.get("date") or "")
+    if _valid_date(candidate):
+        return candidate
+    built_at = str(record.get("built_at") or "")
+    if _valid_date(built_at[:10]):
+        return built_at[:10]
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _live_edition() -> dict | None:
+    """Project the live today document, or None when no edition is present."""
+    record = _load_redacted(TODAY_FILE)
+    if not isinstance(record, dict):
+        return None
+    newspaper = record.get("newspaper")
+    if not isinstance(newspaper, list) or not newspaper:
+        return None
+    edition = project_edition(record)
+    edition["date"] = _record_date(record)
+    return edition
+
+
+def _clamp(value: int, maximum: int) -> int:
+    return max(1, min(int(value), maximum))
+
+
+def _article_count(edition: dict) -> int:
+    count = 1 if edition.get("lead") else 0
+    for section in edition.get("sections") or []:
+        if isinstance(section, dict):
+            count += len(section.get("articles") or [])
+    return count
+
+
+def _headline(edition: dict) -> str:
+    lead = edition.get("lead")
+    if isinstance(lead, dict) and lead.get("headline"):
+        return str(lead["headline"])
+    for section in edition.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for article in section.get("articles") or []:
+            if isinstance(article, dict) and article.get("headline"):
+                return str(article["headline"])
+    return ""
+
+
+def _cache_headers(max_age: int | None) -> dict[str, str]:
+    if max_age is None:
+        return {"Cache-Control": "no-store"}
+    return {"Cache-Control": f"max-age={max_age}"}
+
+
+@router.get("/meta")
+def meta():
+    """Return the publication name and ordered section list."""
+    return JSONResponse(
+        {"site_name": READER_SITE_NAME, "sections": list(SECTION_ORDER)},
+        headers=_cache_headers(300),
+    )
+
+
+@router.get("/feed")
+def feed(before: str | None = None, limit: int = 8):
+    """Return a page of published editions, newest-first."""
+    limit = _clamp(limit, FEED_LIMIT_MAX)
+    if before is not None and not _valid_date(before):
+        raise HTTPException(status_code=400, detail="before must be YYYY-MM-DD")
+    editions = _editions()
+    if before is None:
+        live = _live_edition()
+        pool = ([live] + [edition for edition in editions if edition["date"] < live["date"]]
+                if live else editions)
+    else:
+        # ``before`` is an inclusive upper bound so the cursor returned as the
+        # previous page's oldest date minus one day tiles every date without gaps.
+        pool = [edition for edition in editions if edition["date"] <= before]
+    page = pool[:limit]
+    if not page:
+        next_before = None
+    else:
+        oldest = page[-1]["date"]
+        has_older = any(edition["date"] < oldest for edition in editions)
+        next_before = ((calendar_date.fromisoformat(oldest) - timedelta(days=1)).isoformat()
+                       if has_older else None)
+    return JSONResponse(
+        {"editions": page, "next_before": next_before},
+        headers=_cache_headers(None),
+    )
+
+
+@router.get("/archive")
+def archive_index():
+    """Return archive editions grouped by month, newest-first."""
+    months: dict[str, list[dict]] = {}
+    for edition in _editions():
+        editions = months.setdefault(edition["date"][:7], [])
+        editions.append({
+            "date": edition["date"],
+            "headline": _headline(edition),
+            "article_count": _article_count(edition),
+        })
+    grouped = [
+        {
+            "month": month,
+            "label": datetime.strptime(month, "%Y-%m").strftime("%B %Y"),
+            "editions": months[month],
+        }
+        for month in sorted(months, reverse=True)
+    ]
+    return JSONResponse({"months": grouped}, headers=_cache_headers(300))
+
+
+@router.get("/archive/{date}")
+def archive_day(date: str):
+    """Return one projected edition from the feed index."""
+    if not _valid_date(date):
+        raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
+    for edition in _editions():
+        if edition["date"] == date:
+            return JSONResponse(edition, headers=_cache_headers(3600))
+    raise HTTPException(status_code=404, detail="edition not found")
+
+
+def _current_results(query: str, href: str) -> list[dict]:
+    record = _load_redacted(TODAY_FILE if href == "/" else ROLLING_FILE)
+    if not isinstance(record, dict):
+        return []
+    result_date = _record_date(record)
+    results = []
+    for article in search_current_articles(record.get("newspaper") or [], query):
+        if not isinstance(article, dict):
+            continue
+        results.append({
+            "date": result_date,
+            "headline": str(article.get("headline") or ""),
+            "blurb": str(article.get("blurb") or ""),
+            "section": str(article.get("section") or ""),
+            "href": href,
+        })
+    return results
+
+
+@router.get("/search")
+def search(q: str = "", limit: int = 25):
+    """Search live and archived articles."""
+    limit = _clamp(limit, SEARCH_LIMIT_MAX)
+    query = q.strip()
+    if not query:
+        return JSONResponse({"query": q, "results": []}, headers=_cache_headers(None))
+    results = _current_results(query, "/")
+    results += _current_results(query, "/current")
+    ensure_index(SEARCH_INDEX_FILE, ARCHIVE_DIR, ARCHIVE_INDEX)
+    for row in search_archive(SEARCH_INDEX_FILE, query, limit=limit):
+        results.append({
+            "date": row.get("date") or "",
+            "headline": row.get("headline") or "",
+            "blurb": row.get("blurb") or "",
+            "section": row.get("section") or "",
+            "href": f"/archive/{row.get('date') or ''}",
+        })
+    return JSONResponse(
+        {"query": q, "results": results[:limit]},
+        headers=_cache_headers(None),
+    )
