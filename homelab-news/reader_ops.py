@@ -33,6 +33,7 @@ from blotter import get_blotter
 router = APIRouter(prefix="/api/reader")
 
 SERVICE_LIMIT_MAX = 500
+GROUP_LIMIT_MAX = 100
 CS_PAGE_MAX = 100
 INVESTIGATION_LIMIT_MAX = 50
 _BAN_FIELDS = ("ip", "banned_since", "expires_at", "blocked_for", "expires_in",
@@ -406,16 +407,21 @@ def investigations(offset: int = 0, limit: int = 20):
 
 
 @router.get("/investigations/group/{group_id}")
-def investigation_group(group_id: str):
-    """Return every full report in the group led by GROUP_ID."""
+def investigation_group(group_id: str, offset: int = 0, limit: int = 50):
+    """Return one page of a group's full reports, newest-first."""
     _, groups = _grouped_archive()
     for group in groups:
         if _group_leader_id(group) == group_id:
+            offset = _offset(offset)
+            limit = _clamp(limit, 1, GROUP_LIMIT_MAX)
+            reports = group["reports"]
+            page = reports[offset:offset + limit]
             return JSONResponse(
                 {
                     "group_id": group_id,
                     "count": group["count"],
-                    "reports": group["reports"],
+                    "reports": page,
+                    "has_more": offset + limit < len(reports),
                 },
                 headers=_cache_headers(300),
             )

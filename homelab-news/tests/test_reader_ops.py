@@ -672,19 +672,40 @@ class InvestigationsTests(ReaderOpsTestCase):
         # No member report summaries (let alone full reports) ride along.
         self.assertNotIn('"finding"', response.text)
 
-    def test_investigation_group_returns_full_member_reports(self):
+    def test_investigation_group_paginates_full_member_reports(self):
         self._write_identical_reports(200)
 
-        response = self.client.get("/api/reader/investigations/group/same-199")
+        response = self.client.get(
+            "/api/reader/investigations/group/same-199", params={"limit": 50})
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["group_id"], "same-199")
         self.assertEqual(body["count"], 200)
-        self.assertEqual(len(body["reports"]), 200)
+        self.assertEqual(len(body["reports"]), 50)
         self.assertEqual(body["reports"][0]["id"], "same-199")
+        self.assertEqual(body["reports"][-1]["id"], "same-150")
         self.assertEqual(body["reports"][0]["finding"], "same finding text")
+        self.assertIs(body["has_more"], True)
+        self.assertLess(len(response.content), 50_000)
         self.assertEqual(response.headers["cache-control"], "max-age=300")
+
+        middle = self.client.get(
+            "/api/reader/investigations/group/same-199", params={"offset": 150, "limit": 50}).json()
+        self.assertEqual(len(middle["reports"]), 50)
+        self.assertEqual(middle["reports"][0]["id"], "same-49")
+        self.assertEqual(middle["reports"][-1]["id"], "same-0")
+        self.assertIs(middle["has_more"], False)
+
+        past = self.client.get(
+            "/api/reader/investigations/group/same-199", params={"offset": 200}).json()
+        self.assertEqual(past["reports"], [])
+        self.assertIs(past["has_more"], False)
+
+        capped = self.client.get(
+            "/api/reader/investigations/group/same-199", params={"limit": 5000}).json()
+        self.assertEqual(len(capped["reports"]), 100)
+        self.assertIs(capped["has_more"], True)
 
     def test_unknown_investigation_group_is_404(self):
         self._write_identical_reports(3)
