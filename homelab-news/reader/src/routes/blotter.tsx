@@ -42,6 +42,8 @@ export default function BlotterPage() {
     (payload) => {
       if (!payload) return;
       if (untrack(csTotal) !== payload.cs_total) {
+        // A sentinel page for the old total must not land after this reset.
+        inFlight?.abort();
         setCsTotal(payload.cs_total);
         setCsRows(dedupeBans(payload.cs));
         setCsOffset(payload.cs.length);
@@ -112,7 +114,8 @@ export default function BlotterPage() {
         {(payload) => (
           <>
             <p class="blotter-summary">
-              {`${payload().cf.length + payload().cs_total} active bans · ` +
+              {`${payload().cf.length + payload().cs_total} active ` +
+                `ban${payload().cf.length + payload().cs_total === 1 ? "" : "s"} · ` +
                 `${payload().cf.length} cf-fail2ban · ${payload().cs_total} CrowdSec`}
             </p>
 
@@ -152,16 +155,21 @@ export default function BlotterPage() {
               </Show>
               <Show when={csError()}>
                 {(message) => (
-                  <p class="blotter-cs-error">
-                    {`Could not load more CrowdSec bans: ${message()}`}
-                  </p>
+                  <div class="blotter-cs-error" role="alert">
+                    <p>{`Could not load more CrowdSec bans: ${message()}`}</p>
+                    <button class="blotter-retry" onClick={() => void loadMore()}>
+                      Try again
+                    </button>
+                  </div>
                 )}
               </Show>
-              <Sentinel
-                onVisible={() => void loadMore()}
-                disabled={() => csLoading() || csOffset() >= activeCs()}
-                label="Loading more CrowdSec bans…"
-              />
+              <Show when={csError() === null && csOffset() < activeCs()}>
+                <Sentinel
+                  onVisible={() => void loadMore()}
+                  disabled={() => csLoading() || csError() !== null}
+                  label="Loading more CrowdSec bans…"
+                />
+              </Show>
             </section>
 
             <AsnPanels

@@ -1209,6 +1209,10 @@ button:focus-visible {
   color: var(--error);
 }
 
+.blotter-cs-error p {
+  margin: 0 0 8px;
+}
+
 .ban-row {
   padding: 9px 0;
   border-top: 1px solid var(--rule);

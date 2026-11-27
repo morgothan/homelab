@@ -32,10 +32,11 @@ function jsonResponse(payload: unknown): Response {
   } as unknown as Response;
 }
 
-function stubFetch(...responses: unknown[]) {
+function stubFetch(...responses: Array<unknown | Error>) {
   const fetch = vi.fn(async (_input: string | URL | Request) => {
     const next = responses.shift();
     if (next === undefined) throw new Error("unexpected fetch");
+    if (next instanceof Error) throw next;
     return jsonResponse(next);
   });
   vi.stubGlobal("fetch", fetch);
@@ -117,6 +118,8 @@ const CS1 = ban({ ip: "203.0.113.1", expires_in: "4h", blocked_for: "4h" });
 const CS2 = ban({ ip: "203.0.113.2", expires_in: "3h", blocked_for: "4h" });
 const CS3 = ban({ ip: "203.0.113.3", expires_in: "2h", blocked_for: "4h" });
 const CS4 = ban({ ip: "203.0.113.4", expires_in: "1h", blocked_for: "4h" });
+const CS5 = ban({ ip: "203.0.113.5", expires_in: "4h", blocked_for: "4h" });
+const CS6 = ban({ ip: "203.0.113.6", expires_in: "4h", blocked_for: "4h" });
 
 const INTEL: Record<string, Intel> = {
   [CF.ip]: {
@@ -188,7 +191,8 @@ describe("BlotterPage", () => {
     expect(rows.map((row) => row.querySelector(".ban-ip")!.textContent))
       .toEqual([CS1.ip, CS2.ip, CS3.ip, CS4.ip]);
 
-    // Exhausted: further intersections do not fetch.
+    // Exhausted: the sentinel is gone and further intersections do not fetch.
+    expect(container.querySelector(".blotter-cs .feed-sentinel")).toBeNull();
     latestObserver().fire(true);
     await settle();
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -237,5 +241,79 @@ describe("BlotterPage", () => {
       .toEqual([CS1.ip, CS2.ip]);
     expect(container.querySelector(".blotter-summary")!.textContent)
       .toBe("7 active bans · 1 cf-fail2ban · 6 CrowdSec");
+  });
+
+  it("uses singular wording, and no sentinel, when nothing is paged", async () => {
+    installObserver();
+    stubFetch(blotter([], 0));
+    const container = mount();
+    await settle();
+
+    expect(container.querySelector(".blotter-summary")!.textContent)
+      .toBe("1 active ban · 1 cf-fail2ban · 0 CrowdSec");
+    expect(container.querySelector(".blotter-cs .feed-sentinel")).toBeNull();
+    expect(container.querySelector(".blotter-cs-error")).toBeNull();
+  });
+
+  it("gates the sentinel on page errors and retries on demand", async () => {
+    installObserver();
+    const fetch = stubFetch(
+      blotter([CS1, CS2], 4),
+      new Error("boom"),
+      blotter([CS3, CS4], 4),
+    );
+    const container = mount();
+    await settle();
+
+    const observer = latestObserver();
+    observer.fire(true);
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(container.querySelector(".blotter-cs .feed-sentinel")).toBeNull();
+    expect(container.querySelector(".blotter-cs-error")!.textContent).toContain("boom");
+
+    // The disconnected observer cannot start a retry storm.
+    observer.fire(true);
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    (container.querySelector(".blotter-cs-error .blotter-retry") as HTMLButtonElement).click();
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(container.querySelector(".blotter-cs-error")).toBeNull();
+    expect([...container.querySelectorAll(".blotter-cs .ban-ip")].map((node) => node.textContent))
+      .toEqual([CS1.ip, CS2.ip, CS3.ip, CS4.ip]);
+  });
+
+  it("aborts an in-flight sentinel page when the total changes", async () => {
+    installObserver();
+    const { promise: pendingPage, resolve: release } = Promise.withResolvers<Response>();
+    let calls = 0;
+    const fetch = vi.fn(async (_input: string | URL | Request) => {
+      calls += 1;
+      if (calls === 1) return jsonResponse(blotter([CS1, CS2], 4));
+      if (calls === 2) return pendingPage;
+      return jsonResponse(blotter([CS5, CS6], 6));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const container = mount();
+    await settle();
+
+    latestObserver().fire(true);
+    await settle();
+    expect(calls).toBe(2);
+
+    // Refresh reports a new total while the old page is still in flight.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(calls).toBe(3);
+    expect([...container.querySelectorAll(".blotter-cs .ban-ip")].map((node) => node.textContent))
+      .toEqual([CS5.ip, CS6.ip]);
+
+    // The stale page lands after the abort and must be discarded.
+    release(jsonResponse(blotter([CS3, CS4], 4)));
+    await settle();
+    expect([...container.querySelectorAll(".blotter-cs .ban-ip")].map((node) => node.textContent))
+      .toEqual([CS5.ip, CS6.ip]);
   });
 });
