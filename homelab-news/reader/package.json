@@ -10,14 +10,13 @@
   },
   "dependencies": {
     "@fontsource/playfair-display": "5.3.0",
-    "@solidjs/meta": "2.0.0",
     "@solidjs/router": "2.0.1",
     "@solidjs/web": "2.0.4",
     "solid-js": "2.0.4"
   },
   "devDependencies": {
-    "@solidjs/testing-library": "0.8.10",
     "@solidjs/vite-plugin": "3.0.1",
+    "@types/node": "26.6.11",
     "filesystem-routing": "0.5.0",
     "jsdom": "31.0.1",
     "typescript": "7.0.2",

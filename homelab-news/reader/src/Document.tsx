@@ -1,5 +1,6 @@
 import type { ParentProps } from "solid-js";
 import { HydrationScript } from "@solidjs/web";
+import { SITE_NAME } from "./config";
 
 /** Static document shell emitted by the build (start-mode client posture). */
 export default function Document(props: ParentProps) {
@@ -9,7 +10,7 @@ export default function Document(props: ParentProps) {
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-        <title>The Sketchy As Fuckistan Times</title>
+        <title>{SITE_NAME}</title>
         <HydrationScript />
       </head>
       <body>{props.children}</body>

@@ -1242,7 +1242,6 @@ services:
       - JELLYFIN_KEY=${JELLYFIN_KEY}
       - JELLYFIN_WEB_URL=https://jellyfin.${DOMAIN}
       - SEERR_SETTINGS_FILE=/seerr/settings.json
-      - SITE_NAME=${SITE_NAME}
       - NODE_EXPORTER_INSTANCE=${NODE_EXPORTER_INSTANCE}
       - PVE_SSH_HOST=${PVE_SSH_HOST}
       - TRUENAS_SSH_HOST=${TRUENAS_SSH_HOST}
