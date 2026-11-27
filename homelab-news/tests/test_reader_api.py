@@ -158,6 +158,29 @@ class FeedTests(ReaderApiTestCase):
         self.assertEqual(payload["editions"][0]["built_at"], "2026-11-27T12:00:00+00:00")
         self.assertEqual(payload["editions"][0]["lead"]["headline"], "Live Today")
 
+    def test_stale_live_date_does_not_hide_newer_archive_editions(self):
+        self._write_feed([
+            _edition("2026-11-27", ["Archive Twenty Seven"]),
+            _edition("2026-11-26", ["Archived Twenty Six"], built_at="2026-11-26T01:00:00+00:00"),
+        ])
+        _write_json(self.today_path, _today("2026-11-26", "Live Twenty Six",
+                                            built_at="2026-11-26T12:00:00+00:00"))
+
+        collected = []
+        before = None
+        while True:
+            params = {"limit": 1}
+            if before:
+                params["before"] = before
+            payload = self.client.get("/api/reader/feed", params=params).json()
+            collected.extend(edition["date"] for edition in payload["editions"])
+            before = payload["next_before"]
+            if before is None:
+                break
+
+        self.assertEqual(collected, ["2026-11-27", "2026-11-26"])
+        self.assertIn("2026-11-27", collected)
+
     def test_cursor_pages_tile_feed_without_gaps_or_overlap(self):
         dates = list(reversed(_dates_span("2026-11-20", 8)))
         self._write_feed([_edition(date_str, [f"Story {date_str}"]) for date_str in dates])

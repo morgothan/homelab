@@ -168,8 +168,13 @@ def feed(before: str | None = None, limit: int = 8):
     editions = _editions()
     if before is None:
         live = _live_edition()
-        pool = ([live] + [edition for edition in editions if edition["date"] < live["date"]]
-                if live else editions)
+        if live:
+            # Replace only the same-date archived copy; a stale live date must
+            # not hide archived editions that are newer than today.json.
+            pool = [live] + [edition for edition in editions if edition["date"] != live["date"]]
+            pool.sort(key=lambda edition: edition["date"], reverse=True)
+        else:
+            pool = editions
     else:
         # ``before`` is an inclusive upper bound so the cursor returned as the
         # previous page's oldest date minus one day tiles every date without gaps.
