@@ -9,6 +9,7 @@ importing it back would be circular.
 """
 
 import asyncio
+import os
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -41,10 +42,38 @@ _SUMMARY_FIELDS = ("id", "headline", "investigated_at", "confidence", "status")
 _EVENT_FIELDS = ("event_id", "service", "event_type", "observed_at", "severity",
                  "source", "attributes")
 
+# The ~20 MB investigation archive is parsed and grouped once per archive mtime;
+# list, group and detail all read from this cache.
+_grouped_cache: tuple[str, int | None, list[dict], list[dict]] | None = None
+
 
 def _load_redacted(path):
     """Load JSON from PATH with credential redaction applied."""
     return redact_data(load_json(path))
+
+
+def _grouped_archive() -> tuple[list[dict], list[dict]]:
+    """Return ``(reports, groups)``, reparsing only when the archive mtime changes."""
+    global _grouped_cache
+    try:
+        stamp = os.stat(INVESTIGATIONS_ARCHIVE_FILE).st_mtime_ns
+    except OSError:
+        stamp = None
+    if (_grouped_cache is not None
+            and _grouped_cache[0] == INVESTIGATIONS_ARCHIVE_FILE
+            and _grouped_cache[1] == stamp):
+        return _grouped_cache[2], _grouped_cache[3]
+    loaded = _load_redacted(INVESTIGATIONS_ARCHIVE_FILE)
+    reports = [report for report in loaded if isinstance(report, dict)] if isinstance(loaded, list) else []
+    groups = group_related_investigations(reports)
+    _grouped_cache = (INVESTIGATIONS_ARCHIVE_FILE, stamp, reports, groups)
+    return reports, groups
+
+
+def _group_leader_id(group: dict) -> str:
+    """Return the leader (newest) report id that identifies a group."""
+    reports = group.get("reports") or []
+    return _text(reports[0].get("id")) if reports else ""
 
 
 def _cache_headers(max_age: int | None) -> dict[str, str]:
@@ -192,8 +221,15 @@ def wire():
                     "howto": update_howto(container=container, host=_text(label)),
                 })
 
-    alerts = updates.get("alerts")
-    alerts = [item for item in alerts if isinstance(item, str)] if isinstance(alerts, list) else []
+    raw_alerts = updates.get("alerts")
+    alerts = []
+    if isinstance(raw_alerts, list):
+        for item in raw_alerts:
+            if isinstance(item, str):
+                alerts.append(item)
+            elif isinstance(item, dict):
+                # updates.py emits {"label", "detail"} for check failures and down LXCs.
+                alerts.append(f"{_text(item.get('label'))}: {_text(item.get('detail'))}")
 
     return JSONResponse(
         {
@@ -348,10 +384,8 @@ def service_timeline(name: str, offset: int = 0, limit: int = 100):
 
 @router.get("/investigations")
 def investigations(offset: int = 0, limit: int = 20):
-    """Return grouped investigation reports, paginated by group."""
-    reports = _load_redacted(INVESTIGATIONS_ARCHIVE_FILE)
-    reports = [report for report in reports if isinstance(report, dict)] if isinstance(reports, list) else []
-    groups = group_related_investigations(reports)
+    """Return investigation groups, paginated and bounded to leader summaries."""
+    _, groups = _grouped_archive()
     offset = _offset(offset)
     limit = _clamp(limit, 1, INVESTIGATION_LIMIT_MAX)
     page = groups[offset:offset + limit]
@@ -360,8 +394,9 @@ def investigations(offset: int = 0, limit: int = 20):
             "total": len(groups),
             "groups": [
                 {
+                    "group_id": _group_leader_id(group),
                     "count": group["count"],
-                    "reports": [_summary(report) for report in group["reports"]],
+                    "latest": _summary(group["reports"][0]),
                 }
                 for group in page
             ],
@@ -370,12 +405,28 @@ def investigations(offset: int = 0, limit: int = 20):
     )
 
 
+@router.get("/investigations/group/{group_id}")
+def investigation_group(group_id: str):
+    """Return every full report in the group led by GROUP_ID."""
+    _, groups = _grouped_archive()
+    for group in groups:
+        if _group_leader_id(group) == group_id:
+            return JSONResponse(
+                {
+                    "group_id": group_id,
+                    "count": group["count"],
+                    "reports": group["reports"],
+                },
+                headers=_cache_headers(300),
+            )
+    raise HTTPException(status_code=404, detail="investigation group not found")
+
+
 @router.get("/investigations/{report_id}")
 def investigation_detail(report_id: str):
-    """Return one archived investigation report, scanning the archive once."""
-    reports = _load_redacted(INVESTIGATIONS_ARCHIVE_FILE)
-    if isinstance(reports, list):
-        for report in reports:
-            if isinstance(report, dict) and _text(report.get("id")) == report_id:
-                return JSONResponse({"report": report}, headers=_cache_headers(300))
+    """Return one archived investigation report from the cached grouped archive."""
+    reports, _ = _grouped_archive()
+    for report in reports:
+        if _text(report.get("id")) == report_id:
+            return JSONResponse({"report": report}, headers=_cache_headers(300))
     raise HTTPException(status_code=404, detail="investigation not found")

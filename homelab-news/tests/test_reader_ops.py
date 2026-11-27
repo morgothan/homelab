@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -84,6 +85,9 @@ class ReaderOpsTestCase(unittest.TestCase):
         cache_patcher = patch.object(blotter_module, "_cache", None)
         cache_patcher.start()
         self.addCleanup(cache_patcher.stop)
+        grouped_patcher = patch.object(reader_ops, "_grouped_cache", None)
+        grouped_patcher.start()
+        self.addCleanup(grouped_patcher.stop)
         self.client = TestClient(_app())
 
     def _set_blotter(self, bans, probes=()):
@@ -200,7 +204,9 @@ class WireTests(ReaderOpsTestCase):
         })
         _write_json(self.paths["UPDATES_FILE"], {
             "checked_at": "2026-11-27T09:45:00+00:00",
-            "alerts": ["Disk almost full"],
+            "alerts": ["Disk almost full",
+                       {"label": "lab-monitor", "detail": "LXC down"},
+                       {"label": "beszel", "detail": "check failed"}],
             "hosts": {
                 "traefik.hirschnet": {
                     "results": [
@@ -223,7 +229,9 @@ class WireTests(ReaderOpsTestCase):
         body = response.json()
         self.assertEqual(body["checked_at"], "2026-11-27T10:30:00+00:00")
         self.assertEqual(body["articles"][0]["headline"], "Wire Story")
-        self.assertEqual(body["alerts"], ["Disk almost full"])
+        self.assertEqual(body["alerts"], [
+            "Disk almost full", "lab-monitor: LXC down", "beszel: check failed",
+        ])
         sources = {source["label"]: source for source in body["sources"]}
         self.assertEqual(set(sources), {"AdGuard Home", "Apprise", "Plex", "Traefik"})
         self.assertEqual(sources["AdGuard Home"]["status"], "update_available")
@@ -542,6 +550,33 @@ class ServicesTests(ReaderOpsTestCase):
         body = self.client.get("/api/reader/service/traefik", params={"limit": 5000}).json()
         self.assertEqual(len(body["events"]), 2)
 
+    def test_service_detail_scales_to_thousands(self):
+        base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        events = [
+            {"event_id": f"evt-{index}", "service": "lab-monitor",
+             "event_type": "logs.error_spike", "severity": "error", "source": "loki",
+             "observed_at": (base + timedelta(seconds=index)).isoformat(), "attributes": {}}
+            for index in range(3200)
+        ]
+        _write_json(self.paths["EVENT_LEDGER_FILE"], events)
+
+        default = self.client.get("/api/reader/service/lab-monitor").json()
+        self.assertEqual(default["total"], 3200)
+        self.assertEqual(len(default["events"]), 100)
+        self.assertEqual(default["events"][0]["event_id"], "evt-3199")
+        self.assertIs(default["has_more"], True)
+
+        capped = self.client.get("/api/reader/service/lab-monitor", params={"limit": 5000}).json()
+        self.assertEqual(len(capped["events"]), 500)
+        self.assertIs(capped["has_more"], True)
+
+        tail = self.client.get("/api/reader/service/lab-monitor",
+                               params={"offset": 3100, "limit": 100}).json()
+        self.assertEqual(len(tail["events"]), 100)
+        self.assertEqual(tail["events"][0]["event_id"], "evt-99")
+        self.assertEqual(tail["events"][-1]["event_id"], "evt-0")
+        self.assertIs(tail["has_more"], False)
+
     def test_unknown_service_is_404(self):
         self._write_events()
 
@@ -572,6 +607,27 @@ class InvestigationsTests(ReaderOpsTestCase):
         _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], reports)
         return reports
 
+    def _write_identical_reports(self, count=200):
+        base = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        reports = []
+        for index in range(count):
+            reports.append({
+                "id": f"same-{index}",
+                "headline": "Shared outage incident",
+                "investigated_at": (base + timedelta(seconds=index)).isoformat(),
+                "confidence": "medium",
+                "status": "complete",
+                "triage_reason": "same evidence",
+                "finding": "same finding text",
+                "impact": "same impact",
+                "evidence": ["same evidence"],
+                "alternatives": ["same alternative"],
+                "next_checks": ["same check"],
+                "limitations": "same limits",
+            })
+        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], reports)
+        return reports
+
     def test_investigations_paginate_groups_with_summaries(self):
         self._write_reports(55)
 
@@ -581,9 +637,13 @@ class InvestigationsTests(ReaderOpsTestCase):
         body = response.json()
         self.assertEqual(body["total"], 55)
         self.assertEqual(len(body["groups"]), 5)
-        summary = body["groups"][0]["reports"][0]
-        self.assertEqual(set(summary), {"id", "headline", "investigated_at", "confidence", "status"})
-        self.assertNotIn("finding", summary)
+        group = body["groups"][0]
+        self.assertEqual(set(group), {"group_id", "count", "latest"})
+        self.assertEqual(group["count"], 1)
+        latest = group["latest"]
+        self.assertEqual(set(latest), {"id", "headline", "investigated_at", "confidence", "status"})
+        self.assertEqual(group["group_id"], latest["id"])
+        self.assertNotIn("finding", latest)
         self.assertEqual(response.headers["cache-control"], "max-age=300")
 
     def test_investigations_limit_is_clamped(self):
@@ -593,6 +653,77 @@ class InvestigationsTests(ReaderOpsTestCase):
 
         self.assertEqual(len(body["groups"]), 50)
         self.assertEqual(body["total"], 55)
+
+    def test_investigations_list_is_bounded_on_large_groups(self):
+        self._write_identical_reports(200)
+
+        response = self.client.get("/api/reader/investigations", params={"limit": 2})
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["total"], 1)
+        self.assertEqual(len(body["groups"]), 1)
+        group = body["groups"][0]
+        self.assertEqual(set(group), {"group_id", "count", "latest"})
+        self.assertEqual(group["count"], 200)
+        self.assertEqual(group["group_id"], "same-199")
+        self.assertEqual(group["latest"]["id"], "same-199")
+        self.assertLess(len(response.content), 50_000)
+        # No member report summaries (let alone full reports) ride along.
+        self.assertNotIn('"finding"', response.text)
+
+    def test_investigation_group_returns_full_member_reports(self):
+        self._write_identical_reports(200)
+
+        response = self.client.get("/api/reader/investigations/group/same-199")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["group_id"], "same-199")
+        self.assertEqual(body["count"], 200)
+        self.assertEqual(len(body["reports"]), 200)
+        self.assertEqual(body["reports"][0]["id"], "same-199")
+        self.assertEqual(body["reports"][0]["finding"], "same finding text")
+        self.assertEqual(response.headers["cache-control"], "max-age=300")
+
+    def test_unknown_investigation_group_is_404(self):
+        self._write_identical_reports(3)
+
+        self.assertEqual(
+            self.client.get("/api/reader/investigations/group/nope").status_code, 404)
+
+    def test_grouped_archive_loads_once_for_list_group_and_detail(self):
+        self._write_reports(55)
+        loads = []
+        original = reader_ops.load_json
+
+        def counting_load(path):
+            loads.append(path)
+            return original(path)
+
+        patcher = patch.object(reader_ops, "load_json", counting_load)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        listed = self.client.get("/api/reader/investigations", params={"limit": 1}).json()
+        group_id = listed["groups"][0]["group_id"]
+        self.assertEqual(self.client.get(f"/api/reader/investigations/group/{group_id}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/reader/investigations/{group_id}").status_code, 200)
+        self.client.get("/api/reader/investigations", params={"limit": 1})
+
+        self.assertEqual(len(loads), 1)
+
+    def test_grouped_archive_reloads_when_mtime_changes(self):
+        self._write_reports(3)
+        self.assertEqual(
+            self.client.get("/api/reader/investigations").json()["total"], 3)
+        self._write_reports(1)
+        path = self.paths["INVESTIGATIONS_ARCHIVE_FILE"]
+        stamp = os.stat(path).st_mtime_ns
+        os.utime(path, ns=(stamp + 1, stamp + 1))
+
+        self.assertEqual(
+            self.client.get("/api/reader/investigations").json()["total"], 1)
 
     def test_investigation_detail_returns_full_report_redacted(self):
         _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], [{
