@@ -65,7 +65,7 @@ class ReaderOpsTestCase(unittest.TestCase):
         self.root = self.temp.name
         self.paths = {}
         for attribute, name in (
-            ("TODAY_FILE", "today.json"),
+            ("ROLLING_FILE", "rolling.json"),
             ("HOMELAB_INTEL_FILE", "homelab_intel.json"),
             ("UPDATES_FILE", "updates.json"),
             ("IP_INTEL_FILE", "ip_intel.json"),
@@ -118,18 +118,24 @@ class ReaderOpsTestCase(unittest.TestCase):
 
 
 class CurrentTests(ReaderOpsTestCase):
-    def test_current_projects_live_edition(self):
-        _write_json(self.paths["TODAY_FILE"], {
+    def test_current_projects_rolling_report(self):
+        _write_json(self.paths["ROLLING_FILE"], {
             "built_at": "2026-11-27T12:00:00+00:00",
             "generation_status": "ok",
             "newspaper": [
-                {"headline": "Lead Story", "blurb": "Lead blurb", "section": "Weather"},
-                {"headline": "Second Story", "blurb": "Second blurb", "section": "City Hall"},
+                {"headline": "Rolling Lead", "blurb": "Rolling blurb", "section": "Weather"},
+                {"headline": "Rolling Second", "blurb": "Second blurb", "section": "City Hall"},
             ],
             "docker_issues": [{"message": "secret noise"}],
             "investigations": [{"id": "inv-1", "headline": "Investigated",
                                 "investigated_at": "2026-11-27T11:00:00+00:00",
                                 "confidence": "high", "status": "complete", "finding": "hidden"}],
+        })
+        # The front page is a separate document; current must never serve it.
+        _write_json(os.path.join(self.root, "today.json"), {
+            "built_at": "2026-11-27T13:00:00+00:00",
+            "generation_status": "ok",
+            "newspaper": [{"headline": "Today Front Page", "blurb": "", "section": "Weather"}],
         })
         patcher = patch.object(reader_ops, "REFRESH_INTERVAL", 900)
         patcher.start()
@@ -142,13 +148,14 @@ class CurrentTests(ReaderOpsTestCase):
         self.assertEqual(body["refresh_interval"], 900)
         self.assertEqual(body["built_at"], "2026-11-27T12:00:00+00:00")
         self.assertEqual(body["edition"]["date"], "2026-11-27")
-        self.assertEqual(body["edition"]["lead"]["headline"], "Lead Story")
+        self.assertEqual(body["edition"]["lead"]["headline"], "Rolling Lead")
         self.assertEqual(body["edition"]["sections"][0]["name"], "City Hall")
         self.assertEqual(body["edition"]["investigations"], [{
             "id": "inv-1", "headline": "Investigated",
             "investigated_at": "2026-11-27T11:00:00+00:00",
             "confidence": "high", "status": "complete",
         }])
+        self.assertNotIn("Today Front Page", response.text)
         self.assertNotIn("docker_issues", response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
@@ -160,6 +167,18 @@ class CurrentTests(ReaderOpsTestCase):
         self.assertIsNone(body["edition"])
         self.assertEqual(body["built_at"], "")
         self.assertIsInstance(body["refresh_interval"], int)
+
+    def test_current_ignores_today_front_page(self):
+        _write_json(os.path.join(self.root, "today.json"), {
+            "built_at": "2026-11-27T13:00:00+00:00",
+            "generation_status": "ok",
+            "newspaper": [{"headline": "Today Front Page", "blurb": "", "section": "Weather"}],
+        })
+
+        body = self.client.get("/api/reader/current").json()
+
+        self.assertIsNone(body["edition"])
+        self.assertEqual(body["built_at"], "")
 
 
 class WireTests(ReaderOpsTestCase):

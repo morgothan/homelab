@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 
 from config import (
     EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE, INVESTIGATIONS_ARCHIVE_FILE,
-    LIBRARY_SCAN_FILE, PERIODIC_FILE, RECENT_MEDIA_FILE, REFRESH_INTERVAL, TODAY_FILE,
+    LIBRARY_SCAN_FILE, PERIODIC_FILE, RECENT_MEDIA_FILE, REFRESH_INTERVAL, ROLLING_FILE,
     TREND_INTELLIGENCE_FILE, UPDATES_FILE,
 )
 from investigations import group_related_investigations
@@ -117,8 +117,8 @@ def _event_view(event: dict) -> dict:
 
 @router.get("/current")
 def current_edition():
-    """Return the live edition plus its refresh cadence."""
-    record = _load_redacted(TODAY_FILE)
+    """Return the Current Events report (rolling) plus its refresh cadence."""
+    record = _load_redacted(ROLLING_FILE)
     edition = None
     built_at = ""
     if isinstance(record, dict):
