@@ -1,6 +1,10 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLiveResource, type LiveResource } from "./live";
+import {
+  createLiveResource,
+  type LiveResource,
+  type LiveResourceOptions,
+} from "./live";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -25,12 +29,15 @@ function stubFetcher(...responses: Array<unknown | Error>) {
   });
 }
 
-function mount(fetcher: (signal?: AbortSignal) => Promise<Value>) {
+function mount(
+  fetcher: (signal?: AbortSignal) => Promise<Value>,
+  options: LiveResourceOptions<Value> = { intervalMs: 60_000 },
+) {
   let resource!: LiveResource<Value>;
   let dispose!: () => void;
   createRoot((rootDispose) => {
     dispose = rootDispose;
-    resource = createLiveResource(fetcher, { intervalMs: 60_000 });
+    resource = createLiveResource(fetcher, options);
   });
   return { resource, dispose };
 }
@@ -83,6 +90,46 @@ describe("createLiveResource", () => {
     expect(resource.loading()).toBe(false);
     expect(resource.data()).toEqual({ value: 1 });
     expect(resource.error()).toBeNull();
+    dispose();
+    vi.useRealTimers();
+  });
+
+  it("keeps polling at the fixed cadence after an initial failure", async () => {
+    vi.useFakeTimers();
+    const fetcher = stubFetcher(new Error("boom"), { value: 3 });
+    const { resource, dispose } = mount(fetcher);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resource.error()).toBe("boom");
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(resource.data()).toEqual({ value: 3 });
+    expect(resource.error()).toBeNull();
+    dispose();
+    vi.useRealTimers();
+  });
+
+  it("uses the fallback cadence until a payload-derived interval arrives", async () => {
+    vi.useFakeTimers();
+    const fetcher = stubFetcher(new Error("boom"), { value: 3 }, { value: 4 });
+    const { resource, dispose } = mount(fetcher, {
+      interval: () => 5_000,
+      fallbackIntervalMs: 60_000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(resource.data()).toEqual({ value: 3 });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(resource.data()).toEqual({ value: 4 });
     dispose();
     vi.useRealTimers();
   });

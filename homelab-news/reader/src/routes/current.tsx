@@ -19,7 +19,10 @@ function builtAtText(builtAt: string): string {
 
 /** Current Events: the rolling edition, polled on the report's own cadence. */
 export default function CurrentPage() {
-  const current = createLiveResource(fetchCurrent, { interval: refreshMillis });
+  const current = createLiveResource(fetchCurrent, {
+    interval: refreshMillis,
+    fallbackIntervalMs: FALLBACK_INTERVAL_MS,
+  });
 
   return (
     <article class="current-page">

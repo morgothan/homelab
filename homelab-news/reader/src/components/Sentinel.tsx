@@ -1,4 +1,4 @@
-import { createEffect, onSettled } from "solid-js";
+import { createEffect, onSettled, untrack } from "solid-js";
 
 export interface SentinelProps {
   /** Called whenever the sentinel is visible and not disabled. */
@@ -24,8 +24,11 @@ export default function Sentinel(props: SentinelProps) {
     if (typeof IntersectionObserver === "undefined" || !element) return;
     observer = new IntersectionObserver(
       (entries) => {
-        if (props.disabled?.()) return;
-        if (entries.some((entry) => entry.isIntersecting)) props.onVisible();
+        // Observer fires outside tracking; these reads are one-time snapshots.
+        if (untrack(() => props.disabled?.() ?? false)) return;
+        if (entries.some((entry) => entry.isIntersecting)) {
+          untrack(() => props.onVisible());
+        }
       },
       { rootMargin: props.rootMargin ?? "600px" },
     );

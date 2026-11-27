@@ -3,6 +3,7 @@ import {
   For,
   onSettled,
   Show,
+  untrack,
   type Accessor,
 } from "solid-js";
 import { useSearchParams } from "@solidjs/router";
@@ -170,7 +171,7 @@ export default function SearchRoute() {
   const [params, setParams] = useSearchParams();
   return (
     <SearchPage
-      initialQuery={typeof params.q === "string" ? params.q : ""}
+      initialQuery={untrack(() => (typeof params.q === "string" ? params.q : ""))}
       onQueryChange={(query) => setParams({ q: query || undefined }, { replace: true })}
     />
   );

@@ -5,14 +5,16 @@
  * replace the data, so a failed poll never disturbs the visible page.
  */
 
-import { createSignal, onCleanup, type Accessor } from "solid-js";
+import { createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import { errorMessage } from "./api";
 
 export interface LiveResourceOptions<T> {
-  /** Fixed cadence in milliseconds, scheduled immediately. */
+  /** Fixed cadence in milliseconds, scheduled immediately and after failures. */
   intervalMs?: number;
-  /** Cadence read from the first (and each later) payload, in milliseconds. */
+  /** Cadence read from each successful payload, in milliseconds. */
   interval?: (value: T) => number;
+  /** Cadence for a failure before the payload-derived interval is known. */
+  fallbackIntervalMs?: number;
 }
 
 export interface LiveResource<T> {
@@ -51,9 +53,9 @@ export function createLiveResource<T>(
     inFlight = true;
     const current = new AbortController();
     controller = current;
-    // The initial load already starts from loading=true/error=null, so it must
-    // not touch signals synchronously inside the component's owned scope.
-    if (showLoading && (!loading() || error() !== null)) {
+    // Retries show the loading state; the initial load already starts from
+    // loading=true/error=null, so it writes nothing in the component's scope.
+    if (showLoading) {
       setLoading(true);
       setError(null);
     }
@@ -66,8 +68,10 @@ export function createLiveResource<T>(
       schedule(milliseconds);
     } catch (failure) {
       if (current.signal.aborted) return;
+      // Keep polling after a failure, even before a payload interval is known.
+      schedule(options.intervalMs ?? options.fallbackIntervalMs ?? 0);
       // A background poll must never disturb the reading view.
-      if (!showLoading && data() !== null) return;
+      if (!showLoading && untrack(() => data() !== null)) return;
       setError(errorMessage(failure));
     } finally {
       inFlight = false;
@@ -81,7 +85,7 @@ export function createLiveResource<T>(
     timer = undefined;
   });
 
-  void load(true);
+  void load(false);
 
   return { data, loading, error, refresh: () => load(true) };
 }
