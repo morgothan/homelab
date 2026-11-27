@@ -202,6 +202,75 @@ export interface BlotterResponse {
   asn_suggestions: AsnSuggestion[];
 }
 
+export interface TrendFinding {
+  window: string;
+  direction: string;
+  confidence: string;
+  title: string;
+  summary: string;
+  evidence_dates: string[];
+}
+
+export interface Measurement {
+  editions: number;
+  articles: number;
+  operational_events: number;
+  top_sections: { section: string; articles: number }[];
+  top_services: { service: string; events: number }[];
+  events_by_severity?: Record<string, number>;
+}
+
+export interface TrendIntelligence {
+  overview: string;
+  generated_at: string;
+  archive_range: { editions: number };
+  measurements: Record<string, Measurement>;
+  findings: TrendFinding[];
+  watchlist: string[];
+}
+
+/** One period digest; the scope's key field (year/month/week_start) is set instead of `period`. */
+export interface TrendReport {
+  year?: string;
+  month?: string;
+  week_start?: string;
+  period?: string;
+  built_at: string;
+  articles: Article[];
+  ban_summary?: string[];
+}
+
+export interface TrendsResponse {
+  intelligence: TrendIntelligence | null;
+  periodic: { yearly: TrendReport[]; monthly: TrendReport[]; weekly: TrendReport[] };
+}
+
+export interface ServiceSummary {
+  name: string;
+  count: number;
+}
+
+export interface ServiceEvent {
+  event_id: string;
+  service: string;
+  event_type: string;
+  observed_at: string;
+  severity: string;
+  source: string;
+  attributes: Record<string, unknown>;
+}
+
+export interface ServicesResponse {
+  services: ServiceSummary[];
+}
+
+export interface ServiceResponse {
+  name: string;
+  total: number;
+  events: ServiceEvent[];
+  has_more: boolean;
+}
+
 /** Non-2xx API response, keeping the status for 404/400 branches. */
 export class ReaderApiError extends Error {
   readonly status: number;
@@ -281,6 +350,30 @@ export function fetchWire(signal?: AbortSignal): Promise<WireResponse> {
 /** Recent media additions plus the latest media-library scan snapshot. */
 export function fetchEntertainment(signal?: AbortSignal): Promise<EntertainmentResponse> {
   return getJSON<EntertainmentResponse>("/entertainment", signal);
+}
+
+/** Trend intelligence snapshot plus yearly, monthly, and weekly reports. */
+export function fetchTrends(signal?: AbortSignal): Promise<TrendsResponse> {
+  return getJSON<TrendsResponse>("/trends", signal);
+}
+
+/** Known services ordered by event count descending. */
+export function fetchServices(signal?: AbortSignal): Promise<ServicesResponse> {
+  return getJSON<ServicesResponse>("/services", signal);
+}
+
+/** One page of a service's events, newest-first; unknown services throw a 404 ReaderApiError. */
+export function fetchService(
+  name: string,
+  offset = 0,
+  limit = 100,
+  signal?: AbortSignal,
+): Promise<ServiceResponse> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return getJSON<ServiceResponse>(
+    `/service/${encodeURIComponent(name)}?${params.toString()}`,
+    signal,
+  );
 }
 
 /** One page of active bans; `offset` slices the CrowdSec list. */

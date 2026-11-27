@@ -83,6 +83,24 @@ declare module "virtual:file-routes" {
       $$route?: undefined;
     },
     {
+      path: "/service/:name";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/service/[name]"), Extract<"ServiceTimeline" | "default", keyof typeof import("./src/routes/service/[name]")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/services";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/services"), Extract<"default", keyof typeof import("./src/routes/services")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/trends";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/trends"), Extract<"default", keyof typeof import("./src/routes/trends")>>>;
+      $$route?: undefined;
+    },
+    {
       path: "/wire";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/wire"), Extract<"default", keyof typeof import("./src/routes/wire")>>>;
@@ -126,6 +144,14 @@ declare module "virtual:file-routes" {
       children?: undefined;
     },
     {
+      path: "/trends";
+      id: "/trends";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/trends"), Extract<"default", keyof typeof import("./src/routes/trends")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
       path: "/blotter";
       id: "/blotter";
       page: true;
@@ -150,6 +176,14 @@ declare module "virtual:file-routes" {
       children?: undefined;
     },
     {
+      path: "/services";
+      id: "/services";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/services"), Extract<"default", keyof typeof import("./src/routes/services")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
       path: "/archive/:date";
       id: "/archive/:date";
       page: true;
@@ -162,6 +196,14 @@ declare module "virtual:file-routes" {
       id: "/entertainment";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/entertainment"), Extract<"default", keyof typeof import("./src/routes/entertainment")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
+      path: "/service/:name";
+      id: "/service/:name";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/service/[name]"), Extract<"ServiceTimeline" | "default", keyof typeof import("./src/routes/service/[name]")>>>;
       $$route?: undefined;
       children?: undefined;
     }
