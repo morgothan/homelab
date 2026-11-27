@@ -42,6 +42,9 @@ export function createFeedStore(fetcher: FeedFetcher = fetchFeed, pageSize = 8):
   // Plain flag, not the signal: writes commit on flush, so a second caller in
   // the same tick could still observe `loading()` false.
   let inFlight = false;
+  // Only one live poll at a time; a slower older poll must not overwrite one
+  // already applied.
+  let refreshing = false;
 
   async function loadMore(): Promise<void> {
     if (inFlight || exhausted()) return;
@@ -64,12 +67,16 @@ export function createFeedStore(fetcher: FeedFetcher = fetchFeed, pageSize = 8):
   }
 
   async function refreshLive(): Promise<void> {
+    if (refreshing) return;
+    refreshing = true;
     let page: FeedResponse;
     try {
       page = await fetcher(null, 1);
     } catch {
       // A background poll must never disturb the reading view.
       return;
+    } finally {
+      refreshing = false;
     }
     const latest = page.editions[0];
     if (!latest) return;

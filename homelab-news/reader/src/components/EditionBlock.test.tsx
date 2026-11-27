@@ -58,8 +58,16 @@ describe("EditionBlock", () => {
   it("renders the lead story", () => {
     const container = mount(EDITION);
     const lead = container.querySelector(".edition-lead")!;
+    expect(lead.querySelector(".article-kicker")!.textContent).toBe("Lead Story");
     expect(lead.querySelector(".article-headline")!.textContent).toBe(EDITION.lead!.headline);
     expect(lead.querySelector(".article-blurb")!.textContent).toBe(EDITION.lead!.blurb);
+  });
+
+  it("cycles classic kickers by article index within a section", () => {
+    const container = mount(EDITION);
+    const articles = [...container.querySelectorAll(".edition-section .article-card")];
+    expect(articles.map((article) => article.querySelector(".article-kicker")!.textContent))
+      .toEqual(["Report", "Update"]);
   });
 
   it("renders section columns with their articles", () => {

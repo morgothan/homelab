@@ -9,6 +9,8 @@ export interface ArticleCardProps {
   variant?: "lead" | "column" | "brief";
   /** Heading level for the linked headline; lead stories sit at h3. */
   heading?: "h3" | "h4";
+  /** Kicker label; falls back to the article's section. */
+  kicker?: string;
 }
 
 /** One story block: section kicker, linked headline, deck or library additions. */
@@ -31,7 +33,7 @@ export default function ArticleCard(props: ArticleCardProps) {
       when={props.variant === "brief"}
       fallback={
         <article class={`article-card article-card--${props.variant ?? "column"}`}>
-          <p class="article-kicker">{props.article.section}</p>
+          <p class="article-kicker">{props.kicker ?? props.article.section}</p>
           <Show when={props.heading !== "h4"} fallback={<h4>{headline()}</h4>}>
             <h3>{headline()}</h3>
           </Show>

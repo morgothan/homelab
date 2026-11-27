@@ -12,9 +12,17 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(article: Article, date = "2026-11-27", variant?: "lead" | "column" | "brief") {
+function mount(
+  article: Article,
+  date = "2026-11-27",
+  variant?: "lead" | "column" | "brief",
+  kicker?: string,
+) {
   const container = document.body.appendChild(document.createElement("div"));
-  dispose = render(() => <ArticleCard article={article} date={date} variant={variant} />, container);
+  dispose = render(
+    () => <ArticleCard article={article} date={date} variant={variant} kicker={kicker} />,
+    container,
+  );
   return container;
 }
 
@@ -30,6 +38,11 @@ describe("ArticleCard", () => {
     expect(container.querySelector(".article-kicker")!.textContent).toBe("City Hall");
     expect(container.querySelector(".article-headline")!.textContent).toBe(ARTICLE.headline);
     expect(container.querySelector(".article-blurb")!.textContent).toBe(ARTICLE.blurb);
+  });
+
+  it("prefers an explicit kicker over the article section", () => {
+    const container = mount(ARTICLE, "2026-11-27", undefined, "Update");
+    expect(container.querySelector(".article-kicker")!.textContent).toBe("Update");
   });
 
   it("links to the edition's archive day, base-aware", () => {

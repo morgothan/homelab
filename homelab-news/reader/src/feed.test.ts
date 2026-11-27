@@ -203,6 +203,40 @@ describe("createFeedStore", () => {
     expect(store.editions()[0].built_at).toBe("2026-11-27T09:00:00+00:00");
   });
 
+  it("keeps only one live poll in flight", async () => {
+    const calls: Call[] = [];
+    const firstGate = Promise.withResolvers<FeedResponse>();
+    const secondGate = Promise.withResolvers<FeedResponse>();
+    let refreshCount = 0;
+    const fetcher: FeedFetcher = (before, limit) => {
+      calls.push({ before, limit });
+      if (calls.length === 1) {
+        return Promise.resolve({
+          editions: [edition("2026-11-27", "2026-11-27T06:00:00+00:00")],
+          next_before: "2026-11-26",
+        });
+      }
+      return refreshCount++ === 0 ? firstGate.promise : secondGate.promise;
+    };
+    const store = createFeedStore(fetcher);
+    await settled(store.loadMore());
+
+    // A second poll while the first is in flight is skipped, not queued.
+    const first = store.refreshLive();
+    const overlapping = store.refreshLive();
+    expect(calls).toHaveLength(2);
+    firstGate.resolve({ editions: [edition("2026-11-27", "2026-11-27T12:00:00+00:00")], next_before: null });
+    await settled(Promise.all([first, overlapping]));
+    expect(store.editions()[0].built_at).toBe("2026-11-27T12:00:00+00:00");
+
+    // The guard clears once the poll settles.
+    const third = store.refreshLive();
+    expect(calls).toHaveLength(3);
+    secondGate.resolve({ editions: [edition("2026-11-27", "2026-11-27T18:00:00+00:00")], next_before: null });
+    await settled(third);
+    expect(store.editions()[0].built_at).toBe("2026-11-27T18:00:00+00:00");
+  });
+
   it("ignores live refresh failures", async () => {
     const { fetcher } = fake([
       { editions: [edition("2026-11-27")], next_before: "2026-11-26" },

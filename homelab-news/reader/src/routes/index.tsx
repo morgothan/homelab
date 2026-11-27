@@ -6,7 +6,9 @@ import { createFeedStore } from "../feed";
 /** Front Page: newest editions first, endless scroll, live top-edition poll. */
 export default function FrontPage() {
   const store = createFeedStore();
-  const sentinelDisabled = () => store.loading() || store.exhausted() || store.error() !== null;
+  // An errored or exhausted feed has nothing more to advertise; the retry
+  // control below replaces the sentinel at the point loading stopped.
+  const sentinelDisabled = () => store.loading() || store.error() !== null;
 
   onSettled(() => {
     void store.loadMore();
@@ -16,17 +18,6 @@ export default function FrontPage() {
 
   return (
     <div class="feed">
-      <Show when={store.error()}>
-        {(error) => (
-          <div class="feed-error" role="alert">
-            <p>Could not load the front page: {error()}</p>
-            <button class="feed-retry" onClick={() => void store.loadMore()}>
-              Try again
-            </button>
-          </div>
-        )}
-      </Show>
-
       <Show when={store.loading() && store.editions().length === 0}>
         <p class="feed-loading">Loading the front page…</p>
       </Show>
@@ -41,11 +32,22 @@ export default function FrontPage() {
         </For>
       </div>
 
+      <Show when={store.error()}>
+        {(error) => (
+          <div class="feed-error" role="alert">
+            <p>Could not load the front page: {error()}</p>
+            <button class="feed-retry" onClick={() => void store.loadMore()}>
+              Try again
+            </button>
+          </div>
+        )}
+      </Show>
+
       <Show when={store.exhausted() && store.editions().length > 0}>
         <p class="feed-exhausted">End of the archive — no earlier editions.</p>
       </Show>
 
-      <Show when={!store.exhausted()}>
+      <Show when={!store.exhausted() && store.error() === null}>
         <Sentinel onVisible={() => void store.loadMore()} disabled={sentinelDisabled} />
       </Show>
     </div>

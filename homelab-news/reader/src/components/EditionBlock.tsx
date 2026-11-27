@@ -15,6 +15,23 @@ function editionDate(value: string): string {
   });
 }
 
+/** Classic kicker cycles per section (mirrors templates.py). */
+const SECTION_KICKERS: Record<string, string[]> = {
+  "City Hall": ["Report", "Update", "Bulletin", "Dispatch"],
+  "Public Safety": ["Alert", "Incident", "Report", "Advisory"],
+  Weather: ["Reading", "Update", "Status", "Monitor"],
+  "City Archives": ["Report", "Status", "Update", "Audit"],
+  "Arts & Entertainment": ["Review", "Update", "Report", "Feature"],
+  "Public Works": ["Update", "Status", "Report", "Notice"],
+};
+const DEFAULT_KICKERS = ["Report", "Update", "Bulletin", "Notice"];
+
+/** Cycle kickers by article index within its section block. */
+function sectionKicker(section: string, index: number): string {
+  const cycle = SECTION_KICKERS[section] ?? DEFAULT_KICKERS;
+  return cycle[index % cycle.length];
+}
+
 /** One dated edition: date rule, lead story, section columns, stale badge. */
 export default function EditionBlock(props: { edition: Edition }) {
   const storyCount = () =>
@@ -42,7 +59,7 @@ export default function EditionBlock(props: { edition: Edition }) {
       <Show when={props.edition.lead}>
         {(lead) => (
           <section class="edition-lead" aria-label="Lead story">
-            <ArticleCard article={lead()} date={props.edition.date} variant="lead" heading="h3" />
+            <ArticleCard article={lead()} date={props.edition.date} variant="lead" heading="h3" kicker="Lead Story" />
           </section>
         )}
       </Show>
@@ -59,8 +76,14 @@ export default function EditionBlock(props: { edition: Edition }) {
                   {section.name}
                 </h3>
                 <For each={section.articles}>
-                  {(article) => (
-                    <ArticleCard article={article} date={props.edition.date} variant="column" heading="h4" />
+                  {(article, articleIndex) => (
+                    <ArticleCard
+                      article={article}
+                      date={props.edition.date}
+                      variant="column"
+                      heading="h4"
+                      kicker={sectionKicker(section.name, articleIndex())}
+                    />
                   )}
                 </For>
               </section>
