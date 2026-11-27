@@ -4,9 +4,9 @@ import {
   fetchArchiveIndex,
   type ArchiveIndexResponse,
   type ArchiveMonth,
-} from "../api";
-import { navHref } from "../config";
-import { shortDate } from "../dates";
+} from "../../api";
+import { navHref } from "../../config";
+import { shortDate } from "../../dates";
 
 /** Months newest-first, and the newest month open; API order is not trusted. */
 function normalizedMonths(index: ArchiveIndexResponse): ArchiveMonth[] {

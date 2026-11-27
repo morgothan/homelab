@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import SearchPage from "./search";
+import { SearchPage } from "./search";
 
 let dispose: (() => void) | undefined;
 
@@ -54,9 +54,9 @@ function stubFetch(...payloads: unknown[]) {
   return fetch;
 }
 
-function mount() {
+function mount(props: { initialQuery?: string; onQueryChange?: (query: string) => void } = {}) {
   const container = document.body.appendChild(document.createElement("div"));
-  dispose = render(() => <SearchPage />, container);
+  dispose = render(() => <SearchPage {...props} />, container);
   return container;
 }
 
@@ -97,6 +97,41 @@ describe("SearchPage", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toMatch(/\/api\/reader\/search\?/);
     expect(fetch.mock.calls[0][0]).toContain("q=council");
+  });
+
+  it("seeds the input and fetches immediately from a URL query", async () => {
+    const fetch = stubFetch({
+      query: "traefik",
+      results: [
+        {
+          date: "2026-11-25",
+          headline: "Traefik routing review",
+          blurb: "Rules reloaded.",
+          section: "City Hall",
+          href: "/archive/2026-11-25",
+        },
+      ],
+    });
+    const container = mount({ initialQuery: "traefik" });
+    await settle();
+
+    expect((container.querySelector(".search-input") as HTMLInputElement).value).toBe("traefik");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toContain("q=traefik");
+    expect([...container.querySelectorAll(".search-result-headline")].map((node) => node.textContent))
+      .toEqual(["Traefik routing review"]);
+  });
+
+  it("reports a typed query back to the route after the debounce settles", async () => {
+    stubFetch(RESULTS);
+    const changes: string[] = [];
+    const container = mount({ onQueryChange: (query) => changes.push(query) });
+
+    type(container, "  council  ");
+    await vi.advanceTimersByTimeAsync(250);
+    await settle();
+
+    expect(changes).toEqual(["council"]);
   });
 
   it("renders results with headline, blurb, section, date, and a day link", async () => {

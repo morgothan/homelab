@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import ArchivePage from "./archive";
+import ArchivePage from "./archive/index";
 import type { ArchiveIndexResponse } from "../api";
 
 let dispose: (() => void) | undefined;

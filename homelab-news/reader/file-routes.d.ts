@@ -41,15 +41,15 @@ declare module "virtual:file-routes" {
       $$route?: undefined;
     },
     {
-      path: "/archive";
-      page: true;
-      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive"), Extract<"default", keyof typeof import("./src/routes/archive")>>>;
-      $$route?: undefined;
-    },
-    {
       path: "/archive/:date";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/[date]"), Extract<"ArchiveDay" | "default", keyof typeof import("./src/routes/archive/[date]")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/archive/";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/index"), Extract<"default", keyof typeof import("./src/routes/archive/index")>>>;
       $$route?: undefined;
     },
     {
@@ -61,7 +61,7 @@ declare module "virtual:file-routes" {
     {
       path: "/search";
       page: true;
-      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"default", keyof typeof import("./src/routes/search")>>>;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"SearchPage" | "default", keyof typeof import("./src/routes/search")>>>;
       $$route?: undefined;
     }
   ];
@@ -89,26 +89,25 @@ declare module "virtual:file-routes" {
       path: "/search";
       id: "/search";
       page: true;
-      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"default", keyof typeof import("./src/routes/search")>>>;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"SearchPage" | "default", keyof typeof import("./src/routes/search")>>>;
       $$route?: undefined;
       children?: undefined;
     },
     {
-      path: "/archive";
-      id: "/archive";
+      path: "/archive/";
+      id: "/archive/";
       page: true;
-      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive"), Extract<"default", keyof typeof import("./src/routes/archive")>>>;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/index"), Extract<"default", keyof typeof import("./src/routes/archive/index")>>>;
       $$route?: undefined;
-      children: readonly [
-        {
-          path: "/:date";
-          id: "/:date";
-          page: true;
-          $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/[date]"), Extract<"ArchiveDay" | "default", keyof typeof import("./src/routes/archive/[date]")>>>;
-          $$route?: undefined;
-          children?: undefined;
-        }
-      ];
+      children?: undefined;
+    },
+    {
+      path: "/archive/:date";
+      id: "/archive/:date";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/[date]"), Extract<"ArchiveDay" | "default", keyof typeof import("./src/routes/archive/[date]")>>>;
+      $$route?: undefined;
+      children?: undefined;
     }
   ];
 }

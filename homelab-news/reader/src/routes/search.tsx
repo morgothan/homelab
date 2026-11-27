@@ -1,10 +1,18 @@
 import { createMemo, createSignal, Errored, For, Loading, onSettled, Show, type Accessor } from "solid-js";
+import { useSearchParams } from "@solidjs/router";
 import { errorMessage, fetchSearch, type SearchResponse } from "../api";
 import { navHref } from "../config";
 import { shortDate } from "../dates";
 
 /** Quiet period before a typed query is sent, in milliseconds. */
 const SEARCH_DEBOUNCE_MS = 250;
+
+export interface SearchPageProps {
+  /** Query from the URL (`?q=`) on first render. */
+  initialQuery?: string;
+  /** Called once a typed query settles, so the route can mirror it in the URL. */
+  onQueryChange?: (query: string) => void;
+}
 
 function SearchResults(props: { response: Accessor<SearchResponse> }) {
   return (
@@ -35,9 +43,10 @@ function SearchResults(props: { response: Accessor<SearchResponse> }) {
 }
 
 /** Archive search: typed query, 250 ms debounce, stale requests aborted. */
-export default function SearchPage() {
-  const [query, setQuery] = createSignal("");
-  const [debounced, setDebounced] = createSignal("");
+export function SearchPage(props: SearchPageProps) {
+  const initialQuery = props.initialQuery ?? "";
+  const [query, setQuery] = createSignal(initialQuery);
+  const [debounced, setDebounced] = createSignal(initialQuery.trim());
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
 
@@ -64,7 +73,10 @@ export default function SearchPage() {
   function schedule(value: string) {
     setQuery(value);
     clearTimeout(timer);
-    timer = setTimeout(() => setDebounced(value), SEARCH_DEBOUNCE_MS);
+    timer = setTimeout(() => {
+      setDebounced(value);
+      props.onQueryChange?.(value.trim());
+    }, SEARCH_DEBOUNCE_MS);
   }
 
   return (
@@ -109,5 +121,16 @@ export default function SearchPage() {
         </Loading>
       </Errored>
     </article>
+  );
+}
+
+/** Route wrapper: seeds `?q=` on mount and replaces the URL as queries settle. */
+export default function SearchRoute() {
+  const [params, setParams] = useSearchParams();
+  return (
+    <SearchPage
+      initialQuery={typeof params.q === "string" ? params.q : ""}
+      onQueryChange={(query) => setParams({ q: query || undefined }, { replace: true })}
+    />
   );
 }
