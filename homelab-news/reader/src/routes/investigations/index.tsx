@@ -56,6 +56,7 @@ function dedupeGroups(groups: InvestigationGroupSummary[]): InvestigationGroupSu
 function InvestigationGroupRow(props: { summary: InvestigationGroupSummary }) {
   const [open, setOpen] = createSignal(false);
   const [reports, setReports] = createSignal<InvestigationReport[] | null>(null);
+  const [offset, setOffset] = createSignal(0);
   const [hasMore, setHasMore] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
@@ -63,10 +64,13 @@ function InvestigationGroupRow(props: { summary: InvestigationGroupSummary }) {
   const [pageError, setPageError] = createSignal<string | null>(null);
   let firstFlight: AbortController | undefined;
   let pageFlight: AbortController | undefined;
+  // Signal writes commit on flush, so same-tick reopen guards need a plain flag.
+  let firstInFlight = false;
 
   async function loadFirst(): Promise<void> {
     const controller = new AbortController();
     firstFlight = controller;
+    firstInFlight = true;
     setLoading(true);
     setError(null);
     try {
@@ -78,12 +82,14 @@ function InvestigationGroupRow(props: { summary: InvestigationGroupSummary }) {
       );
       if (controller.signal.aborted) return;
       setReports(dedupeReports(payload.reports));
+      setOffset(payload.reports.length);
       setHasMore(payload.has_more);
       setPageError(null);
     } catch (failure) {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     } finally {
       if (firstFlight === controller) firstFlight = undefined;
+      firstInFlight = false;
       setLoading(false);
     }
   }
@@ -94,17 +100,18 @@ function InvestigationGroupRow(props: { summary: InvestigationGroupSummary }) {
     if (rows === null) return;
     const controller = new AbortController();
     pageFlight = controller;
-    const offset = rows.length;
+    const start = offset();
     setPageLoading(true);
     try {
       const page = await fetchInvestigationGroup(
         props.summary.group_id,
-        offset,
+        start,
         GROUP_PAGE_SIZE,
         controller.signal,
       );
       if (controller.signal.aborted) return;
       setReports(dedupeReports([...rows, ...page.reports]));
+      setOffset(start + page.reports.length);
       setHasMore(page.has_more);
       setPageError(null);
     } catch (failure) {
@@ -119,7 +126,7 @@ function InvestigationGroupRow(props: { summary: InvestigationGroupSummary }) {
     const next = !open();
     setOpen(next);
     // A group loads its first page once; reopening keeps what is already shown.
-    if (next && reports() === null && error() === null) void loadFirst();
+    if (next && reports() === null && error() === null && !firstInFlight) void loadFirst();
   }
 
   onCleanup(() => {
@@ -196,6 +203,7 @@ function InvestigationGroupRow(props: { summary: InvestigationGroupSummary }) {
 /** Investigations: grouped reports, newest incident first, each group expandable. */
 export default function InvestigationsPage() {
   const [groups, setGroups] = createSignal<InvestigationGroupSummary[]>([]);
+  const [offset, setOffset] = createSignal(0);
   const [total, setTotal] = createSignal<number | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
@@ -213,6 +221,7 @@ export default function InvestigationsPage() {
       const payload = await fetchInvestigations(0, PAGE_SIZE, controller.signal);
       if (controller.signal.aborted) return;
       setGroups(dedupeGroups(payload.groups));
+      setOffset(payload.groups.length);
       setTotal(payload.total);
       setPageError(null);
     } catch (failure) {
@@ -226,15 +235,16 @@ export default function InvestigationsPage() {
   async function loadMore(): Promise<void> {
     if (pageLoading() || error() !== null) return;
     const count = total();
-    if (count === null || groups().length >= count) return;
+    if (count === null || offset() >= count) return;
     const controller = new AbortController();
     pageFlight = controller;
-    const offset = groups().length;
+    const start = offset();
     setPageLoading(true);
     try {
-      const page = await fetchInvestigations(offset, PAGE_SIZE, controller.signal);
+      const page = await fetchInvestigations(start, PAGE_SIZE, controller.signal);
       if (controller.signal.aborted) return;
       setGroups((known) => dedupeGroups([...known, ...page.groups]));
+      setOffset(start + page.groups.length);
       setTotal(page.total);
       setPageError(null);
     } catch (failure) {
@@ -309,7 +319,7 @@ export default function InvestigationsPage() {
 
       <Show
         when={!loading() && error() === null && pageError() === null &&
-          total() !== null && groups().length < (total() ?? 0)}
+          total() !== null && offset() < (total() ?? 0)}
       >
         <Sentinel
           onVisible={() => void loadMore()}

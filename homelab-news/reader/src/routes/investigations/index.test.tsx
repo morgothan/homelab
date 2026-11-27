@@ -339,4 +339,86 @@ describe("InvestigationsPage", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(container.querySelectorAll(".investigation-report")).toHaveLength(1);
   });
+
+  it("advances the server offset past an all-duplicate group page", async () => {
+    installObserver();
+    const g1 = groupSummary("g-1", 2, summary("r-2"));
+    const g2 = groupSummary("g-2", 1, summary("r-1"));
+    const fetch = stubFetch(
+      jsonResponse(listResponse(4, [g1, g2])),
+      jsonResponse(listResponse(4, [g1, g2])),
+    );
+    const container = mount();
+    await settle();
+
+    latestObserver().fire(true);
+    await settle();
+
+    expect(fetch.mock.calls[1][0]).toBe("/api/reader/investigations?offset=2&limit=20");
+    expect(container.querySelectorAll(".investigation-group")).toHaveLength(2);
+    expect(container.querySelector(".feed-sentinel")).toBeNull();
+
+    latestObserver().fire(true);
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("advances group paging past an all-duplicate report page", async () => {
+    installObserver();
+    const a = report("r-2");
+    const b = report("r-1");
+    const c = report("r-0");
+    const fetch = stubFetch(
+      jsonResponse(listResponse(1, [groupSummary("g-1", 3, a)])),
+      jsonResponse(groupResponse("g-1", 3, [a, b], true)),
+      jsonResponse(groupResponse("g-1", 3, [a, b], true)),
+      jsonResponse(groupResponse("g-1", 3, [c], false)),
+    );
+    const container = mount();
+    await settle();
+
+    (container.querySelector(".investigation-group-summary") as HTMLButtonElement).click();
+    await settle();
+    expect(container.querySelectorAll(".investigation-report")).toHaveLength(2);
+
+    latestObserver().fire(true);
+    await settle();
+    expect(container.querySelectorAll(".investigation-report")).toHaveLength(2);
+
+    latestObserver().fire(true);
+    await settle();
+
+    expect(fetch.mock.calls[3][0]).toBe(
+      "/api/reader/investigations/group/g-1?offset=4&limit=50",
+    );
+    expect([...container.querySelectorAll(".investigation-report-headline")]
+      .map((node) => node.textContent)).toEqual([
+      "Incident r-2",
+      "Incident r-1",
+      "Incident r-0",
+    ]);
+    expect(container.querySelector(".feed-sentinel")).toBeNull();
+  });
+
+  it("requests a group's first page once when reopened before it settles", async () => {
+    installObserver();
+    const fetch = stubFetch(
+      jsonResponse(listResponse(1, [groupSummary("g-1", 1, summary("r-1"))])),
+      jsonResponse(groupResponse("g-1", 1, [summary("r-1")], false)),
+    );
+    const container = mount();
+    await settle();
+
+    const toggle = container.querySelector(".investigation-group-summary") as HTMLButtonElement;
+    toggle.click();
+    toggle.click();
+    toggle.click();
+    await settle();
+
+    const groupCalls = fetch.mock.calls
+      .map((call) => String(call[0]))
+      .filter((url) => url.includes("/investigations/group/"));
+    expect(groupCalls).toEqual(["/api/reader/investigations/group/g-1?offset=0&limit=50"]);
+    expect(container.querySelectorAll(".investigation-report")).toHaveLength(1);
+  });
 });
