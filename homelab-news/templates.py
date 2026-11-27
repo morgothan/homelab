@@ -381,9 +381,17 @@ def page_wrap(body: str, refresh: Optional[int] = None) -> str:
     )
 
 
-def nav_bar(active: str) -> str:
+def nav_bar(active: str, base: str = "/classic") -> str:
+    """Classic nav links, rooted at `base` (the server-rendered mount)."""
+    prefix = base.rstrip("/")
+
+    def _href(path: str) -> str:
+        if path == "/":
+            return prefix or "/"
+        return prefix + path
+
     def _item(href: str, label: str, key: str) -> str:
-        return f'<strong>{label}</strong>' if active == key else f'<a href="{href}">{label}</a>'
+        return f'<strong>{label}</strong>' if active == key else f'<a href="{_href(href)}">{label}</a>'
     return (
         '<div class="np-nav">'
         + _item("/", "Front Page", "front")

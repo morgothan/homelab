@@ -30,19 +30,19 @@ class ServicesRoutesTests(unittest.TestCase):
                  "event_type": "logs.error_spike", "severity": "error", "attributes": {}},
             ])
             with patch.object(web, "EVENT_LEDGER_FILE", events_path):
-                response = TestClient(web.app).get("/services")
+                response = TestClient(web.app).get("/classic/services")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("traefik", response.text)
         self.assertIn("2 events", response.text)
         self.assertIn("plex", response.text)
-        self.assertIn('href="/service/traefik"', response.text)
+        self.assertIn('href="/classic/service/traefik"', response.text)
 
     def test_services_index_handles_empty_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             events_path = os.path.join(tmp, "events.json")
             with patch.object(web, "EVENT_LEDGER_FILE", events_path):
-                response = TestClient(web.app).get("/services")
+                response = TestClient(web.app).get("/classic/services")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("No operational events recorded yet.", response.text)
@@ -57,7 +57,7 @@ class ServicesRoutesTests(unittest.TestCase):
                  "event_type": "logs.error_spike", "severity": "error", "attributes": {}},
             ])
             with patch.object(web, "EVENT_LEDGER_FILE", events_path):
-                response = TestClient(web.app).get("/service/traefik")
+                response = TestClient(web.app).get("/classic/service/traefik")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("security.ban_started", response.text)
@@ -68,13 +68,13 @@ class ServicesRoutesTests(unittest.TestCase):
             events_path = os.path.join(tmp, "events.json")
             _write_json(events_path, [])
             with patch.object(web, "EVENT_LEDGER_FILE", events_path):
-                response = TestClient(web.app).get("/service/nonexistent")
+                response = TestClient(web.app).get("/classic/service/nonexistent")
 
         self.assertEqual(response.status_code, 404)
 
 class SearchRouteTests(unittest.TestCase):
     def test_search_without_query_shows_prompt_only(self):
-        response = TestClient(web.app).get("/search")
+        response = TestClient(web.app).get("/classic/search")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("Search headlines and article text", response.text)
@@ -98,7 +98,7 @@ class SearchRouteTests(unittest.TestCase):
                  patch.object(web, "ARCHIVE_DIR", archive_dir), \
                  patch.object(web, "ARCHIVE_INDEX", archive_index), \
                  patch.object(web, "SEARCH_INDEX_FILE", search_db):
-                response = TestClient(web.app).get("/search", params={"q": "Kopia"})
+                response = TestClient(web.app).get("/classic/search", params={"q": "Kopia"})
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("Kopia backup completes nightly", response.text)
@@ -123,11 +123,11 @@ class SearchRouteTests(unittest.TestCase):
                  patch.object(web, "ARCHIVE_DIR", archive_dir), \
                  patch.object(web, "ARCHIVE_INDEX", archive_index), \
                  patch.object(web, "SEARCH_INDEX_FILE", search_db):
-                response = TestClient(web.app).get("/search", params={"q": "certificate"})
+                response = TestClient(web.app).get("/classic/search", params={"q": "certificate"})
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("Traefik certificate renewed", response.text)
-        self.assertIn('href="/archive/2026-08-01"', response.text)
+        self.assertIn('href="/classic/archive/2026-08-01"', response.text)
 
 
 class InvestigationsArchiveRouteTests(unittest.TestCase):
@@ -144,7 +144,7 @@ class InvestigationsArchiveRouteTests(unittest.TestCase):
                 "investigated_at": "2026-10-15T03:00:00Z",
             }])
             with patch.object(web, "INVESTIGATIONS_ARCHIVE_FILE", archive_path):
-                response = TestClient(web.app).get("/investigations")
+                response = TestClient(web.app).get("/classic/investigations")
 
         self.assertEqual(response.status_code, 200)
         # Raw script tags must not appear.
@@ -164,7 +164,7 @@ class InvestigationsArchiveRouteTests(unittest.TestCase):
             archive_path = os.path.join(tmp, "investigations_archive.json")
             _write_json(archive_path, [])
             with patch.object(web, "INVESTIGATIONS_ARCHIVE_FILE", archive_path):
-                response = TestClient(web.app).get("/investigations")
+                response = TestClient(web.app).get("/classic/investigations")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("No investigations recorded yet", response.text)
@@ -185,7 +185,7 @@ class InvestigationsArchiveRouteTests(unittest.TestCase):
                  "investigated_at": "2026-10-16T16:00:00Z"},
             ])
             with patch.object(web, "INVESTIGATIONS_ARCHIVE_FILE", archive_path):
-                response = TestClient(web.app).get("/investigations")
+                response = TestClient(web.app).get("/classic/investigations")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text.count("2 occurrences"), 1)   # one count badge
@@ -194,6 +194,64 @@ class InvestigationsArchiveRouteTests(unittest.TestCase):
         # both analyses are reachable in the group
         self.assertIn("fails to dial the coredns", response.text)
         self.assertIn("cannot connect to coredns local socket", response.text)
+
+
+class ClassicRoutesTests(unittest.TestCase):
+    def test_classic_nav_links_stay_under_the_classic_mount(self):
+        response = TestClient(web.app).get("/classic/blotter")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('href="/classic"', response.text)
+        self.assertIn('href="/classic/wire"', response.text)
+        self.assertIn('href="/classic/search"', response.text)
+        self.assertNotIn('href="/wire"', response.text)
+
+    def test_detailed_redirects_to_classic_current(self):
+        client = TestClient(web.app)
+        for path in ("/detailed", "/classic/detailed"):
+            with self.subTest(path=path):
+                response = client.get(path, follow_redirects=False)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response.headers["location"], "/classic/current")
+
+    def test_classic_pages_render_server_html(self):
+        client = TestClient(web.app)
+        for path in ("/classic/blotter", "/classic/entertainment",
+                     "/classic/archive", "/classic/trends", "/classic/search"):
+            with self.subTest(path=path):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("text/html", response.headers["content-type"])
+                self.assertIn('class="np-nav"', response.text)
+
+    def test_classic_front_page_is_server_html(self):
+        response = TestClient(web.app).get("/classic")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+
+    def test_classic_archive_day_renders_the_edition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive_dir = os.path.join(tmp, "archive")
+            os.makedirs(archive_dir)
+            _write_json(os.path.join(archive_dir, "2026-08-01.json"), {
+                "newspaper": [
+                    {"headline": "Water main repaired", "blurb": "Crews finished overnight.",
+                     "section": "Public Works"},
+                ],
+                "bans": [],
+            })
+            with patch.object(web, "ARCHIVE_DIR", archive_dir):
+                response = TestClient(web.app).get("/classic/archive/2026-08-01")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Water main repaired", response.text)
+        self.assertIn('href="/classic/archive"', response.text)
+
+    def test_classic_archive_day_rejects_malformed_dates(self):
+        response = TestClient(web.app).get("/classic/archive/not-a-date")
+
+        self.assertEqual(response.status_code, 400)
 
 
 if __name__ == "__main__":

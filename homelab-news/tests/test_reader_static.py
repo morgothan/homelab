@@ -1,4 +1,4 @@
-"""FastAPI serving for the Solid reader client (shell, assets, API precedence)."""
+"""FastAPI servicing for the Solid client at root, with classic fallback."""
 
 import importlib
 import os
@@ -15,7 +15,7 @@ import web
 
 SHELL = (
     "<!DOCTYPE html><html><head><title>The Sketchy As Fuckistan Times</title>"
-    '<script type="module" src="/reader/assets/app-deadbeef.js"></script>'
+    '<script type="module" src="/assets/app-deadbeef.js"></script>'
     "</head><body></body></html>"
 )
 
@@ -26,7 +26,7 @@ def _write(path, text):
 
 
 class ReaderStaticTests(unittest.TestCase):
-    """Point READER_STATIC_DIR at a fixture build, then exercise the mount."""
+    """Point READER_STATIC_DIR at a fixture build, then exercise root routing."""
 
     @classmethod
     def setUpClass(cls):
@@ -49,27 +49,22 @@ class ReaderStaticTests(unittest.TestCase):
         importlib.reload(web)
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def test_bare_mount_path_redirects_to_slash(self):
-        response = self.client.get("/reader", follow_redirects=False)
-        self.assertEqual(response.status_code, 308)
-        self.assertEqual(response.headers["location"], "/reader/")
-
-    def test_shell_served_at_mount_root(self):
-        response = self.client.get("/reader/")
+    def test_root_serves_the_shell(self):
+        response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/html", response.headers["content-type"])
         self.assertIn("The Sketchy As Fuckistan Times", response.text)
         self.assertEqual(response.headers.get("cache-control"), "no-cache")
 
     def test_shell_served_for_client_routes(self):
-        for path in ("/reader/archive", "/reader/current"):
+        for path in ("/archive", "/wire", "/blotter", "/trends", "/services", "/investigations"):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.text, SHELL)
 
     def test_assets_served_with_immutable_cache(self):
-        response = self.client.get("/reader/assets/app-deadbeef.js")
+        response = self.client.get("/assets/app-deadbeef.js")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.text, "console.log('reader');\n")
         self.assertEqual(
@@ -78,8 +73,9 @@ class ReaderStaticTests(unittest.TestCase):
         )
 
     def test_missing_asset_is_not_masked_by_shell(self):
-        response = self.client.get("/reader/assets/missing.js")
+        response = self.client.get("/assets/missing.js")
         self.assertEqual(response.status_code, 404)
+        self.assertNotEqual(response.text, SHELL)
 
     def test_reader_api_is_not_shadowed(self):
         response = self.client.get("/api/reader/meta")
@@ -87,6 +83,39 @@ class ReaderStaticTests(unittest.TestCase):
         self.assertIn("application/json", response.headers["content-type"])
         self.assertIn("sections", response.json())
         self.assertEqual(response.json()["site_name"], "The Sketchy As Fuckistan Times")
+
+    def test_unknown_api_is_not_masked_by_shell(self):
+        response = self.client.get("/api/does-not-exist")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotEqual(response.text, SHELL)
+
+    def test_unknown_classic_path_is_not_masked_by_shell(self):
+        response = self.client.get("/classic/does-not-exist")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotEqual(response.text, SHELL)
+
+    def test_classic_routes_win_over_the_shell(self):
+        response = self.client.get("/classic/blotter")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('class="np-nav"', response.text)
+        self.assertNotEqual(response.text, SHELL)
+
+    def test_legacy_reader_paths_redirect_to_root(self):
+        response = self.client.get("/reader", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        self.assertEqual(response.headers["location"], "/")
+
+        response = self.client.get("/reader/archive", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        self.assertEqual(response.headers["location"], "/archive")
+
+        response = self.client.get("/reader/search?q=traefik", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        self.assertEqual(response.headers["location"], "/search?q=traefik")
+
+    def test_root_favicon_and_health_stay_unshadowed(self):
+        self.assertEqual(self.client.get("/health").json()["status"], "ok")
+        self.assertIn("svg", self.client.get("/favicon.svg").headers["content-type"])
 
 
 if __name__ == "__main__":

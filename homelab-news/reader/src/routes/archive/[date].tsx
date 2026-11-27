@@ -81,6 +81,10 @@ export function ArchiveDay(props: { date: string }) {
         <a class="archive-back" href={navHref("/archive")}>
           Archive
         </a>
+        {" · "}
+        <a class="archive-full-report" href={`/classic/archive/${encodeURIComponent(props.date)}`}>
+          Full operational report
+        </a>
       </p>
 
       <Errored

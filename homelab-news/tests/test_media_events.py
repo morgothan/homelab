@@ -307,7 +307,7 @@ class MediaEventTests(unittest.TestCase):
             with patch.object(web, "RECENT_MEDIA_FILE", recent_path), \
                  patch.object(web, "LIBRARY_SCAN_FILE", scan_path), \
                  patch.object(web, "fetch_recent_media", create=True) as fetch:
-                response = TestClient(web.app).get("/entertainment")
+                response = TestClient(web.app).get("/classic/entertainment")
 
         self.assertEqual(response.status_code, 200)
         html = response.text

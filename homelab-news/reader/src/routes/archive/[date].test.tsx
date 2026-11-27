@@ -106,6 +106,10 @@ describe("ArchiveDay", () => {
     expect(meta).toContain("high");
     expect(meta).toContain("resolved");
     expect(meta).toContain("Nov 20");
+
+    const fullReport = container.querySelector(".archive-full-report") as HTMLAnchorElement;
+    expect(fullReport.textContent).toBe("Full operational report");
+    expect(fullReport.getAttribute("href")).toBe("/classic/archive/2026-11-20");
   });
 
   it("shows a missing-edition state on 404 with a link back to the archive", async () => {

@@ -3,8 +3,8 @@ WORKDIR /reader
 COPY reader/package.json reader/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY reader/ ./
-# Mount path baked into the client's asset URLs; Task 12 flips the default to "/".
-ARG READER_BASE=/reader/
+# Mount path baked into the client's asset URLs; the client is served at "/".
+ARG READER_BASE=/
 ENV VITE_BASE=$READER_BASE
 RUN npm run build
 
