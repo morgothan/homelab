@@ -6,6 +6,7 @@ import {
   type WireResponse,
   type WireSource,
 } from "../api";
+import { sectionKicker } from "../kickers";
 import { createLiveResource } from "../live";
 
 /** The wire desk runs its checks hourly. */
@@ -58,12 +59,12 @@ function sourceDetail(source: WireSource): string {
   return "✓ current";
 }
 
-function WireArticle(props: { article: Article; lead?: boolean }) {
+function WireArticle(props: { article: Article; kicker: string; lead?: boolean }) {
   return (
     <article
       class={`wire-article ${props.lead ? "wire-article--lead wire-lead" : "wire-article--column"}`}
     >
-      <p class="wire-kicker">{props.lead ? "Lead Story" : props.article.section}</p>
+      <p class="wire-kicker">{props.kicker}</p>
       <Show
         when={props.lead}
         fallback={<h3 class="wire-headline">{props.article.headline}</h3>}
@@ -102,14 +103,19 @@ function WireBody(props: { wire: WireResponse }) {
       >
         {(first) => (
           <div class="wire-articles">
-            <WireArticle article={first()} lead />
+            <WireArticle article={first()} kicker="Lead Story" lead />
             <div class="wire-sections">
               <For each={groups()}>
                 {(group) => (
                   <section class="wire-section" aria-label={group.name}>
                     <h2 class="wire-section-name">{group.name}</h2>
                     <For each={group.articles}>
-                      {(article) => <WireArticle article={article} />}
+                      {(article, articleIndex) => (
+                        <WireArticle
+                          article={article}
+                          kicker={sectionKicker(group.name, articleIndex())}
+                        />
+                      )}
                     </For>
                   </section>
                 )}

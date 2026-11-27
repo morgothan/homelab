@@ -1,24 +1,8 @@
 import { For, Show } from "solid-js";
 import type { Edition } from "../api";
 import { editionDate } from "../dates";
+import { sectionKicker } from "../kickers";
 import ArticleCard from "./ArticleCard";
-
-/** Classic kicker cycles per section (mirrors templates.py). */
-const SECTION_KICKERS: Record<string, string[]> = {
-  "City Hall": ["Report", "Update", "Bulletin", "Dispatch"],
-  "Public Safety": ["Alert", "Incident", "Report", "Advisory"],
-  Weather: ["Reading", "Update", "Status", "Monitor"],
-  "City Archives": ["Report", "Status", "Update", "Audit"],
-  "Arts & Entertainment": ["Review", "Update", "Report", "Feature"],
-  "Public Works": ["Update", "Status", "Report", "Notice"],
-};
-const DEFAULT_KICKERS = ["Report", "Update", "Bulletin", "Notice"];
-
-/** Cycle kickers by article index within its section block. */
-function sectionKicker(section: string, index: number): string {
-  const cycle = SECTION_KICKERS[section] ?? DEFAULT_KICKERS;
-  return cycle[index % cycle.length];
-}
 
 /** One dated edition: date rule, lead story, section columns, stale badge. */
 export default function EditionBlock(props: { edition: Edition }) {

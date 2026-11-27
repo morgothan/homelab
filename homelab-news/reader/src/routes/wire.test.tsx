@@ -98,6 +98,7 @@ describe("WirePage", () => {
       .map((node) => node.textContent);
     expect(headlines).toEqual(["Wire Lead", "Wire Second", "Wire Third"]);
     expect(container.querySelector(".wire-lead .wire-headline")!.textContent).toBe("Wire Lead");
+    expect(container.querySelector(".wire-lead .wire-kicker")!.textContent).toBe("Lead Story");
     expect([...container.querySelectorAll(".wire-alert")].map((node) => node.textContent))
       .toEqual(["Disk almost full", "lab-monitor: LXC down"]);
     expect(container.querySelector(".wire-checked")!.textContent)
@@ -128,6 +129,19 @@ describe("WirePage", () => {
     expect(rows[2].querySelector(".wire-source-label")!.textContent).toBe("Traefik");
     expect(rows[2].querySelector(".wire-source-detail")!.textContent).toBe("✓ current");
     expect(rows[2].classList.contains("wire-source--current")).toBe(true);
+  });
+
+  it("cycles column kickers instead of repeating the section header", async () => {
+    stubFetch(WIRE);
+    const container = mount();
+    await settle();
+
+    const section = container.querySelector(".wire-section")!;
+    const sectionName = section.querySelector(".wire-section-name")!.textContent!;
+    const kickers = [...section.querySelectorAll(".wire-kicker")]
+      .map((node) => node.textContent);
+    expect(kickers).toEqual(["Report", "Update"]);
+    expect(kickers).not.toContain(sectionName);
   });
 
   it("renders Docker image updates with the how-to text as a tooltip", async () => {

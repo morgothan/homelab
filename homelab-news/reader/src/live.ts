@@ -71,6 +71,7 @@ export function createLiveResource<T>(
       setError(errorMessage(failure));
     } finally {
       inFlight = false;
+      setLoading(false);
     }
   }
 
