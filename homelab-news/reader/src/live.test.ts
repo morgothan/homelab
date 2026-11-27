@@ -133,4 +133,46 @@ describe("createLiveResource", () => {
     dispose();
     vi.useRealTimers();
   });
+
+  it("retains the payload cadence after a failed poll despite a fallback", async () => {
+    vi.useFakeTimers();
+    const fetcher = stubFetcher({ value: 1 }, new Error("poll failed"), { value: 2 });
+    const { resource, dispose } = mount(fetcher, {
+      interval: () => 5_000,
+      fallbackIntervalMs: 60_000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(resource.data()).toEqual({ value: 1 });
+
+    // The failed poll must reschedule at the established 5 s, not the fallback.
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(resource.data()).toEqual({ value: 2 });
+    dispose();
+    vi.useRealTimers();
+  });
+
+  it("keeps polling at the payload cadence after a failure with no fallback", async () => {
+    vi.useFakeTimers();
+    const fetcher = stubFetcher({ value: 1 }, new Error("poll failed"), { value: 2 });
+    const { resource, dispose } = mount(fetcher, { interval: () => 5_000 });
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    // A payload-only caller must not stop polling after one failure.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(resource.data()).toEqual({ value: 2 });
+    dispose();
+    vi.useRealTimers();
+  });
 });

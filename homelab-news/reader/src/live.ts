@@ -40,6 +40,8 @@ export function createLiveResource<T>(
   let inFlight = false;
   let timer: NodeJS.Timeout | undefined;
   let controller: AbortController | undefined;
+  // Last successful cadence, so a failed poll keeps the established rhythm.
+  let knownInterval: number | undefined;
 
   function schedule(milliseconds: number): void {
     clearInterval(timer);
@@ -65,11 +67,13 @@ export function createLiveResource<T>(
       setData(() => value);
       setError(null);
       const milliseconds = options.intervalMs ?? options.interval?.(value) ?? 0;
+      knownInterval = milliseconds;
       schedule(milliseconds);
     } catch (failure) {
       if (current.signal.aborted) return;
-      // Keep polling after a failure, even before a payload interval is known.
-      schedule(options.intervalMs ?? options.fallbackIntervalMs ?? 0);
+      // Keep polling after a failure at the cadence already established: fixed,
+      // from the last successful payload, or the pre-payload fallback.
+      schedule(options.intervalMs ?? knownInterval ?? options.fallbackIntervalMs ?? 0);
       // A background poll must never disturb the reading view.
       if (!showLoading && untrack(() => data() !== null)) return;
       setError(errorMessage(failure));
