@@ -71,6 +71,82 @@ export interface SearchResponse {
   results: SearchResult[];
 }
 
+/** Rolling edition served by Current Events, with its own refresh cadence in seconds. */
+export interface CurrentResponse {
+  edition: Edition | null;
+  built_at: string;
+  refresh_interval: number;
+}
+
+export interface WireUpdate {
+  package: string;
+  new_version: string;
+}
+
+export interface WireSource {
+  label: string;
+  status: string;
+  ts: string;
+  updates: WireUpdate[];
+  error: string;
+}
+
+export interface WireDockerUpdate {
+  host: string;
+  container: string;
+  image: string;
+  new_version: string;
+  /** Tooltip text describing how to apply the update. */
+  howto: string;
+}
+
+export interface WireResponse {
+  checked_at: string;
+  articles: Article[];
+  sources: WireSource[];
+  docker_updates: WireDockerUpdate[];
+  alerts: string[];
+}
+
+export interface MediaAddition {
+  title: string;
+  href: string | null;
+}
+
+export interface DupeEpisode {
+  season: number;
+  episode: number;
+  title: string;
+  path: string;
+}
+
+export interface DupeGroup {
+  series: string;
+  episodes: DupeEpisode[];
+}
+
+export interface LangFlag {
+  series: string;
+  season: number;
+  episode: number;
+  title: string;
+  expected_lang: string;
+  actual_lang: string;
+  path: string;
+}
+
+export interface LibraryScan {
+  generated_at: string;
+  confirmed_dupes: DupeGroup[];
+  lang_flags: LangFlag[];
+}
+
+export interface EntertainmentResponse {
+  refreshed_at: string;
+  additions: MediaAddition[];
+  library_scan: LibraryScan | null;
+}
+
 /** Non-2xx API response, keeping the status for 404/400 branches. */
 export class ReaderApiError extends Error {
   readonly status: number;
@@ -135,4 +211,19 @@ export function fetchSearch(
 ): Promise<SearchResponse> {
   const params = new URLSearchParams({ q: query, limit: String(limit) });
   return getJSON<SearchResponse>(`/search?${params.toString()}`, signal);
+}
+
+/** Rolling Current Events edition; absent until the rolling report has run. */
+export function fetchCurrent(signal?: AbortSignal): Promise<CurrentResponse> {
+  return getJSON<CurrentResponse>("/current", signal);
+}
+
+/** Wire bulletin: articles, source checks, Docker image updates, and alerts. */
+export function fetchWire(signal?: AbortSignal): Promise<WireResponse> {
+  return getJSON<WireResponse>("/wire", signal);
+}
+
+/** Recent media additions plus the latest media-library scan snapshot. */
+export function fetchEntertainment(signal?: AbortSignal): Promise<EntertainmentResponse> {
+  return getJSON<EntertainmentResponse>("/entertainment", signal);
 }

@@ -764,6 +764,378 @@ button:focus-visible {
   color: var(--ink);
 }
 
+/* ---------- Current Events, Wire, Entertainment ---------- */
+
+.current-page,
+.wire-page,
+.entertainment-page {
+  border-top: 1px solid var(--rule-strong);
+  padding-top: 24px;
+}
+
+.page-intro {
+  margin-bottom: 26px;
+}
+
+.current-built,
+.wire-checked {
+  margin: 10px 0 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.current-loading,
+.wire-loading,
+.entertainment-loading,
+.current-empty,
+.wire-pending,
+.wire-status-empty,
+.media-additions-empty,
+.library-scan-empty {
+  margin: 26px 0 0;
+  padding: 14px 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--muted);
+  border-top: 1px solid var(--rule-strong);
+}
+
+.current-error,
+.wire-error,
+.entertainment-error {
+  margin: 20px 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--error);
+  border-bottom: 1px solid var(--error);
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--error);
+}
+
+.current-error p,
+.wire-error p,
+.entertainment-error p {
+  margin: 0 0 8px;
+}
+
+.current-retry,
+.wire-retry,
+.entertainment-retry {
+  padding: 6px 12px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule-strong);
+  cursor: pointer;
+}
+
+.current-retry:hover,
+.wire-retry:hover,
+.entertainment-retry:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Wire panels and rows */
+
+.wire-alerts {
+  margin: 0 0 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--warn);
+  border-bottom: 1px solid var(--warn);
+}
+
+.wire-panel-title {
+  margin: 0 0 10px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.wire-alert-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.wire-alert {
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--warn);
+}
+
+.wire-articles {
+  border-top: 1px solid var(--rule-strong);
+  padding-top: 18px;
+}
+
+.wire-article--lead {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.wire-kicker {
+  margin: 0 0 6px;
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.wire-headline {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: clamp(1.2rem, 2vw, 1.6rem);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.wire-article--lead .wire-headline {
+  font-size: clamp(2.2rem, 4vw, 3rem);
+  line-height: 1.08;
+}
+
+.wire-blurb {
+  max-width: 46em;
+  margin: 8px 0 0;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.wire-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 24px;
+  margin-top: 20px;
+}
+
+.wire-section {
+  padding-left: 20px;
+  border-left: 1px solid var(--rule);
+}
+
+.wire-section:first-child {
+  padding-left: 0;
+  border-left: none;
+}
+
+.wire-section-name {
+  margin: 0 0 10px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.wire-article + .wire-article {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.wire-status {
+  margin-top: 30px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule-strong);
+}
+
+.wire-panel-subtitle {
+  margin: 20px 0 8px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.wire-source,
+.wire-docker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: 12px;
+}
+
+.wire-source-label {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.wire-source-time {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.wire-source-detail {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.wire-source--error .wire-source-detail,
+.wire-source--update .wire-source-detail {
+  color: var(--warn);
+}
+
+.wire-source--current .wire-source-detail {
+  color: var(--ok);
+}
+
+.wire-docker-label {
+  cursor: help;
+  border-bottom: 1px dotted var(--rule-strong);
+}
+
+.wire-docker-image {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+}
+
+/* Entertainment */
+
+.media-additions {
+  margin-bottom: 26px;
+}
+
+.media-additions-title {
+  margin: 0 0 10px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.media-addition-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.media-addition {
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 1rem;
+}
+
+.media-addition-link {
+  color: var(--accent);
+}
+
+.library-scan {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule-strong);
+}
+
+.library-scan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.library-scan-title {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.library-scan-meta {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.scan-section {
+  margin-top: 18px;
+}
+
+.scan-section-name {
+  margin: 0 0 8px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.scan-dupe,
+.scan-lang {
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.scan-dupe-series {
+  margin: 0 0 4px;
+  font-family: var(--serif);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.scan-dupe-episodes,
+.scan-lang-detail {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.scan-lang-label {
+  margin: 0 0 4px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.scan-path {
+  margin: 2px 0 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.scan-empty {
+  margin: 0;
+  padding: 6px 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ok);
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 900px) {
@@ -849,6 +1221,34 @@ button:focus-visible {
   .investigation-summary {
     flex-direction: column;
     gap: 4px;
+  }
+
+  .wire-source,
+  .wire-docker,
+  .library-scan-head {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .wire-source-detail,
+  .wire-docker-image {
+    text-align: left;
+  }
+
+  .wire-sections {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .wire-section {
+    padding-left: 0;
+    border-left: none;
+    border-top: 1px solid var(--rule);
+  }
+
+  .wire-section:first-child {
+    padding-top: 0;
+    border-top: none;
   }
 }
 
