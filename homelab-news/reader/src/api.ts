@@ -271,6 +271,41 @@ export interface ServiceResponse {
   has_more: boolean;
 }
 
+/** One filed report's full analysis, extending its feed summary card. */
+export interface InvestigationReport extends InvestigationSummary {
+  finding: string;
+  impact: string;
+  evidence: string[];
+  alternatives: string[];
+  next_checks: string[];
+  limitations: string;
+  triage_reason: string;
+}
+
+/** A cluster of reports describing the same incident, identified by its newest report. */
+export interface InvestigationGroupSummary {
+  group_id: string;
+  count: number;
+  latest: InvestigationSummary;
+}
+
+/** One page of a group's full reports, newest-first. */
+export interface InvestigationGroup {
+  group_id: string;
+  count: number;
+  reports: InvestigationReport[];
+  has_more: boolean;
+}
+
+export interface InvestigationsResponse {
+  total: number;
+  groups: InvestigationGroupSummary[];
+}
+
+export interface InvestigationDetailResponse {
+  report: InvestigationReport;
+}
+
 /** Non-2xx API response, keeping the status for 404/400 branches. */
 export class ReaderApiError extends Error {
   readonly status: number;
@@ -372,6 +407,41 @@ export function fetchService(
   const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   return getJSON<ServiceResponse>(
     `/service/${encodeURIComponent(name)}?${params.toString()}`,
+    signal,
+  );
+}
+
+/** One page of investigation group summaries, newest incident first. */
+export function fetchInvestigations(
+  offset = 0,
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<InvestigationsResponse> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return getJSON<InvestigationsResponse>(`/investigations?${params.toString()}`, signal);
+}
+
+/** One page of a group's full reports; unknown groups throw a 404 ReaderApiError. */
+export function fetchInvestigationGroup(
+  groupId: string,
+  offset = 0,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<InvestigationGroup> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return getJSON<InvestigationGroup>(
+    `/investigations/group/${encodeURIComponent(groupId)}?${params.toString()}`,
+    signal,
+  );
+}
+
+/** One report by id for direct links; unknown ids throw a 404 ReaderApiError. */
+export function fetchInvestigation(
+  reportId: string,
+  signal?: AbortSignal,
+): Promise<InvestigationDetailResponse> {
+  return getJSON<InvestigationDetailResponse>(
+    `/investigations/${encodeURIComponent(reportId)}`,
     signal,
   );
 }
