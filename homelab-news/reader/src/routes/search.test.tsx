@@ -134,6 +134,48 @@ describe("SearchPage", () => {
     expect(changes).toEqual(["council"]);
   });
 
+  it("renders results from a slow real-shaped response", async () => {
+    const payload = {
+      query: "traefik",
+      results: [
+        {
+          date: "2026-11-25",
+          headline: "Slow Traefik result",
+          blurb: "Landed after a delay.",
+          section: "Public Works",
+          href: "/archive/2026-11-25",
+        },
+      ],
+    };
+    const fetch = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      const { promise, resolve, reject } = Promise.withResolvers<Response>();
+      const timeout = setTimeout(() => resolve(jsonResponse(payload)), 1500);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(timeout);
+        reject(new DOMException("Aborted", "AbortError"));
+      });
+      return promise;
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    const container = mount({ initialQuery: "traefik" });
+    await settle();
+    expect(container.querySelector(".search-loading")).not.toBeNull();
+    expect(container.querySelector(".search-result")).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1499);
+    await settle();
+    expect(container.querySelector(".search-result")).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".search-loading")).toBeNull();
+    expect([...container.querySelectorAll(".search-result-headline")].map((node) => node.textContent))
+      .toEqual(["Slow Traefik result"]);
+  });
+
   it("renders results with headline, blurb, section, date, and a day link", async () => {
     stubFetch(RESULTS);
     const container = mount();

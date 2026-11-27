@@ -1,4 +1,10 @@
-import { createMemo, createSignal, Errored, For, Loading, onSettled, Show, type Accessor } from "solid-js";
+import {
+  createSignal,
+  For,
+  onSettled,
+  Show,
+  type Accessor,
+} from "solid-js";
 import { useSearchParams } from "@solidjs/router";
 import { errorMessage, fetchSearch, type SearchResponse } from "../api";
 import { navHref } from "../config";
@@ -42,32 +48,58 @@ function SearchResults(props: { response: Accessor<SearchResponse> }) {
   );
 }
 
-/** Archive search: typed query, 250 ms debounce, stale requests aborted. */
+/**
+ * Archive search: typed query, 250 ms debounce, stale requests aborted.
+ *
+ * The fetch is tracked explicitly (generation + AbortController) instead of an
+ * async computation whose flight can be superseded while the UI waits, so a
+ * slow real response always lands on the results branch.
+ */
 export function SearchPage(props: SearchPageProps) {
   const initialQuery = props.initialQuery ?? "";
   const [query, setQuery] = createSignal(initialQuery);
   const [debounced, setDebounced] = createSignal(initialQuery.trim());
+  const [response, setResponse] = createSignal<SearchResponse | null>(null);
+  const [loading, setLoading] = createSignal(initialQuery.trim().length > 0);
+  const [error, setError] = createSignal<unknown>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
+  let generation = 0;
 
-  // Lifecycle cleanup, not per-call: the component owns both the timer and the
-  // in-flight request.
-  onSettled(() => () => {
-    clearTimeout(timer);
+  async function runSearch(text: string) {
     controller?.abort();
-  });
+    const request = ++generation;
+    const next = new AbortController();
+    controller = next;
 
-  const response = createMemo<SearchResponse | null>(() => {
-    // A new query supersedes the request it replaces; abort it so the server
-    // stops work and a late landing cannot win.
-    controller?.abort();
-    controller = undefined;
+    if (!text) {
+      setLoading(false);
+      setError(null);
+      setResponse(null);
+      return;
+    }
 
-    const text = debounced().trim();
-    if (!text) return null;
+    setLoading(true);
+    setError(null);
+    try {
+      const payload = await fetchSearch(text, 50, next.signal);
+      if (request !== generation) return;
+      setResponse(payload);
+    } catch (failure) {
+      if (request !== generation) return;
+      if (failure instanceof DOMException && failure.name === "AbortError") return;
+      setError(failure);
+    } finally {
+      if (request === generation) setLoading(false);
+    }
+  }
 
-    controller = new AbortController();
-    return fetchSearch(text, 50, controller.signal);
+  onSettled(() => {
+    void runSearch(debounced());
+    return () => {
+      clearTimeout(timer);
+      controller?.abort();
+    };
   });
 
   function schedule(value: string) {
@@ -76,6 +108,7 @@ export function SearchPage(props: SearchPageProps) {
     timer = setTimeout(() => {
       setDebounced(value);
       props.onQueryChange?.(value.trim());
+      void runSearch(value.trim());
     }, SEARCH_DEBOUNCE_MS);
   }
 
@@ -101,25 +134,33 @@ export function SearchPage(props: SearchPageProps) {
         />
       </div>
 
-      <Errored
-        fallback={(error, reset) => (
+      <Show
+        when={error()}
+        fallback={
+          <Show
+            when={loading()}
+            fallback={
+              <Show
+                when={response()}
+                fallback={<p class="search-prompt">Type a query to search the archive.</p>}
+              >
+                {(payload) => <SearchResults response={payload} />}
+              </Show>
+            }
+          >
+            <p class="search-loading">Searching…</p>
+          </Show>
+        }
+      >
+        {(failure) => (
           <div class="search-error" role="alert">
-            <p>Search failed: {errorMessage(error())}</p>
-            <button class="search-retry" onClick={() => reset()}>
+            <p>Search failed: {errorMessage(failure())}</p>
+            <button class="search-retry" onClick={() => void runSearch(debounced())}>
               Try again
             </button>
           </div>
         )}
-      >
-        <Loading fallback={<p class="search-loading">Searching…</p>} on={debounced()}>
-          <Show
-            when={response()}
-            fallback={<p class="search-prompt">Type a query to search the archive.</p>}
-          >
-            {(payload) => <SearchResults response={payload} />}
-          </Show>
-        </Loading>
-      </Errored>
+      </Show>
     </article>
   );
 }

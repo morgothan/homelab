@@ -827,10 +827,23 @@ button:focus-visible {
 
   .archive-day-link {
     grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "date count"
+      "headline headline";
+    row-gap: 4px;
   }
 
   .archive-day-date {
-    display: none;
+    grid-area: date;
+    font-size: 10px;
+  }
+
+  .archive-day-headline {
+    grid-area: headline;
+  }
+
+  .archive-day-count {
+    grid-area: count;
   }
 
   .investigation-summary {

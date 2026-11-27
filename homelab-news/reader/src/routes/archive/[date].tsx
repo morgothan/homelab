@@ -16,11 +16,17 @@ function isMissing(error: unknown): boolean {
   return error instanceof ReaderApiError && (error.status === 404 || error.status === 400);
 }
 
+function text(value: unknown): string {
+  return value === null || value === undefined ? "" : String(value);
+}
+
+/** Metadata line tolerating missing nullable fields from the projection. */
 function investigationMeta(investigation: InvestigationSummary): string {
+  const investigatedAt = text(investigation.investigated_at).slice(0, 10);
   return [
-    investigation.confidence,
-    investigation.status,
-    shortDate(investigation.investigated_at.slice(0, 10)),
+    text(investigation.confidence),
+    text(investigation.status),
+    investigatedAt ? shortDate(investigatedAt) : "",
   ]
     .filter((part) => part.length > 0)
     .join(" · ");

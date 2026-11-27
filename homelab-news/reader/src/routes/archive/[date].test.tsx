@@ -121,6 +121,28 @@ describe("ArchiveDay", () => {
     expect(container.querySelector(".archive-day-error")).toBeNull();
   });
 
+  it("renders investigations whose nullable metadata fields are missing", async () => {
+    stubFetch(jsonResponse(200, {
+      ...EDITION,
+      investigations: [
+        {
+          id: "inv-2",
+          headline: "Missing metadata report",
+          investigated_at: null as unknown as string,
+          confidence: null as unknown as string,
+          status: null as unknown as string,
+        },
+      ],
+    }));
+    const container = mount();
+    await settle();
+
+    expect(container.querySelector(".archive-day-error")).toBeNull();
+    expect(container.querySelector(".investigation-headline")!.textContent)
+      .toBe("Missing metadata report");
+    expect(container.querySelector(".investigation-meta")!.textContent).toBe("");
+  });
+
   it("shows an empty state for an edition without articles", async () => {
     stubFetch(jsonResponse(200, {
       ...EDITION,
