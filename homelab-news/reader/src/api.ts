@@ -147,6 +147,61 @@ export interface EntertainmentResponse {
   library_scan: LibraryScan | null;
 }
 
+export interface Ban {
+  ip: string;
+  banned_since: string;
+  expires_at: string;
+  blocked_for: string;
+  expires_in: string;
+  hit_count: number;
+  paths: string[];
+  category: string;
+  offense_count?: number;
+  source?: string;
+}
+
+export interface Intel {
+  country_code?: string;
+  country?: string;
+  city?: string;
+  org?: string;
+  isp?: string;
+  asn?: string;
+  abuse_score?: number;
+  usage_type?: string;
+  crowdsec_score?: number;
+  crowdsec_noise?: number;
+}
+
+export interface AsnBlock {
+  asn: string;
+  org: string;
+  blocked_at: string;
+  cf_rule_id: string;
+  notes: string;
+}
+
+export interface AsnSuggestion {
+  asn: string;
+  org: string;
+  ip_count: number;
+  avg_abuse: number;
+  usage_type: string;
+  crowdsec_count: number;
+  ips: string[];
+  large_asn?: boolean;
+}
+
+export interface BlotterResponse {
+  cf: Ban[];
+  cs: Ban[];
+  cs_total: number;
+  probes: unknown[];
+  intel: Record<string, Intel>;
+  asn_blocks: AsnBlock[];
+  asn_suggestions: AsnSuggestion[];
+}
+
 /** Non-2xx API response, keeping the status for 404/400 branches. */
 export class ReaderApiError extends Error {
   readonly status: number;
@@ -226,4 +281,14 @@ export function fetchWire(signal?: AbortSignal): Promise<WireResponse> {
 /** Recent media additions plus the latest media-library scan snapshot. */
 export function fetchEntertainment(signal?: AbortSignal): Promise<EntertainmentResponse> {
   return getJSON<EntertainmentResponse>("/entertainment", signal);
+}
+
+/** One page of active bans; `offset` slices the CrowdSec list. */
+export function fetchBlotter(
+  offset = 0,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<BlotterResponse> {
+  const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  return getJSON<BlotterResponse>(`/blotter?${params.toString()}`, signal);
 }
