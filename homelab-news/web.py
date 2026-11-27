@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import time
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
@@ -36,11 +35,13 @@ from templates import (
     log_card, containers_card, updates_card, update_howto, alerts_card,
 )
 from security import (
-    check_fail2ban_bans, enrich_ips, _suggest_asn_blocks, check_asn_blocks,
+    enrich_ips, _suggest_asn_blocks, check_asn_blocks,
 )
 from containers import get_container_status, get_container_status_async
 from runtime import configure_logging
+from blotter import get_blotter
 from reader_api import router as reader_api_router
+from reader_ops import router as reader_ops_router
 
 # Configured at import time (not under __main__) because `web:app` is launched
 # via uvicorn, not as a script; preserves the module's non-standard format.
@@ -49,6 +50,7 @@ log = logging.getLogger(__name__)
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(reader_api_router)
+app.include_router(reader_ops_router)
 
 
 def load_redacted(path):
@@ -56,11 +58,6 @@ def load_redacted(path):
     return redact_data(load_json(path))
 
 _MEDIA_EVENT_LIMIT = 500
-
-# Blotter cache — check_fail2ban_bans reads up to 60 MB of access log on every call.
-# Cache the result for BLOTTER_TTL seconds; bans change at most every few minutes.
-_blotter_cache: Optional[tuple[list, list, float]] = None  # (bans, probes, ts)
-BLOTTER_TTL = 60
 
 
 def _investigations_html(reports: list[dict]) -> str:
@@ -512,13 +509,7 @@ _CS_PAGE = 50  # rows per page for CrowdSec infinite scroll
 
 @app.get("/api/bans")
 async def api_bans():
-    global _blotter_cache
-    now = time.monotonic()
-    if _blotter_cache is None or now - _blotter_cache[2] > BLOTTER_TTL:
-        bans, probes = await check_fail2ban_bans()
-        _blotter_cache = (bans, probes, now)
-    else:
-        bans, probes, _ = _blotter_cache
+    bans, probes = await get_blotter()
     ip_cache = load_redacted(IP_INTEL_FILE) or {}
     intel = {b["ip"]: ip_cache.get(b["ip"], {}) for b in bans}
     cf_bans = [b for b in bans if b.get("source") != "crowdsec"]
@@ -542,13 +533,7 @@ async def api_bans():
 
 @app.get("/api/cs-bans")
 async def api_cs_bans(offset: int = 0):
-    global _blotter_cache
-    now = time.monotonic()
-    if _blotter_cache is None or now - _blotter_cache[2] > BLOTTER_TTL:
-        bans, probes = await check_fail2ban_bans()
-        _blotter_cache = (bans, probes, now)
-    else:
-        bans, probes, _ = _blotter_cache
+    bans, probes = await get_blotter()
     cs_bans = [b for b in bans if b.get("source") == "crowdsec"]
     page = cs_bans[offset:offset + _CS_PAGE]
     ip_cache = load_redacted(IP_INTEL_FILE) or {}
