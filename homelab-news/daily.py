@@ -9,7 +9,8 @@ import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from config import ARCHIVE_DIR, ARCHIVE_FILE, ARCHIVE_INDEX, TODAY_FILE
+import reader
+from config import ARCHIVE_DIR, ARCHIVE_FILE, ARCHIVE_INDEX, READER_FEED_FILE, TODAY_FILE
 from hindsight import hindsight_retain_newspaper
 from storage import load_json, save_json
 from runtime import configure_logging
@@ -20,24 +21,63 @@ configure_logging("daily")
 log = logging.getLogger("daily")
 
 
-def _rebuild_index() -> None:
-    """Scan ARCHIVE_DIR for per-day files and write a lightweight index."""
-    entries = []
+def _rebuild_index() -> int:
+    """Rebuild the archive index and reader feed from a single archive scan.
+
+    Returns the number of editions written, or 0 when the rebuild failed.
+    """
     try:
-        names = sorted(
-            (n for n in os.listdir(ARCHIVE_DIR) if n.endswith(".json") and n != "index.json"),
-            reverse=True,
-        )
-        for name in names:
-            date_str = name[:-5]  # strip .json
-            rec = load_json(os.path.join(ARCHIVE_DIR, name)) or {}
-            articles = rec.get("newspaper") or []
-            headline = articles[0]["headline"] if articles else ""
-            n_issues = len(rec.get("docker_issues", [])) + len(rec.get("loki_issues", []))
-            entries.append({"date": date_str, "headline": headline, "n_issues": n_issues})
+        count = reader.rebuild_archive_and_feed(ARCHIVE_DIR, ARCHIVE_INDEX, READER_FEED_FILE)
     except Exception as e:
         log.warning("_rebuild_index failed: %s", e)
-    save_json(ARCHIVE_INDEX, entries)
+        return 0
+    log.info("Rebuilt archive index and reader feed (%d editions)", count)
+    return count
+
+
+def _newest_archive_day_mtime() -> float:
+    """Return the newest mtime among per-day archive files, or 0 if none."""
+    newest = 0.0
+    try:
+        names = os.listdir(ARCHIVE_DIR)
+    except OSError:
+        return newest
+    for name in names:
+        if not name.endswith(".json") or name == "index.json":
+            continue
+        try:
+            newest = max(newest, os.path.getmtime(os.path.join(ARCHIVE_DIR, name)))
+        except OSError:
+            continue
+    return newest
+
+
+def ensure_reader_feed() -> int:
+    """Backfill the reader feed when missing or older than the archive.
+
+    The worker owns index freshness while running, so a feed newer than both the
+    archive index and the newest archive day file is left alone. Returns the
+    edition count rebuilt, or 0 when the feed was already fresh or the rebuild failed.
+    """
+    try:
+        feed_mtime = os.path.getmtime(READER_FEED_FILE)
+    except OSError:
+        feed_mtime = None
+    fresh = False
+    if feed_mtime is not None:
+        try:
+            index_mtime = os.path.getmtime(ARCHIVE_INDEX)
+        except OSError:
+            index_mtime = None
+        fresh = (
+            index_mtime is not None
+            and feed_mtime >= index_mtime
+            and feed_mtime >= _newest_archive_day_mtime()
+        )
+    if fresh:
+        log.info("Reader feed is up to date")
+        return 0
+    return _rebuild_index()
 
 
 def _migrate_archive_if_needed() -> None:
@@ -100,6 +140,7 @@ def snapshot(date_str: str) -> "dict | None":
 
 async def main() -> None:
     _migrate_archive_if_needed()
+    ensure_reader_feed()
 
     while True:
         now = datetime.now(_ET)
