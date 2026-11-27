@@ -42,13 +42,58 @@ export interface FeedResponse {
   next_before: string | null;
 }
 
+export interface ArchiveEditionEntry {
+  date: string;
+  headline: string;
+  article_count: number;
+}
+
+export interface ArchiveMonth {
+  month: string;
+  label: string;
+  editions: ArchiveEditionEntry[];
+}
+
+export interface ArchiveIndexResponse {
+  months: ArchiveMonth[];
+}
+
+export interface SearchResult {
+  date: string;
+  headline: string;
+  blurb: string;
+  section: string;
+  href: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  results: SearchResult[];
+}
+
+/** Non-2xx API response, keeping the status for 404/400 branches. */
+export class ReaderApiError extends Error {
+  readonly status: number;
+
+  constructor(path: string, status: number, statusText: string) {
+    super(`${path}: ${status} ${statusText}`);
+    this.name = "ReaderApiError";
+    this.status = status;
+  }
+}
+
+/** Human-readable message for any thrown value, for error states. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     signal,
     headers: { Accept: "application/json" },
   });
   if (!response.ok) {
-    throw new Error(`${path}: ${response.status} ${response.statusText}`);
+    throw new ReaderApiError(path, response.status, response.statusText);
   }
   return (await response.json()) as T;
 }
@@ -70,4 +115,24 @@ export function fetchFeed(
   const query = new URLSearchParams({ limit: String(limit) });
   if (before) query.set("before", before);
   return getJSON<FeedResponse>(`/feed?${query.toString()}`, signal);
+}
+
+/** Archive index: published editions grouped into months, newest first. */
+export function fetchArchiveIndex(signal?: AbortSignal): Promise<ArchiveIndexResponse> {
+  return getJSON<ArchiveIndexResponse>("/archive", signal);
+}
+
+/** Article-only projection of one archived edition; unknown dates throw a 404 ReaderApiError. */
+export function fetchArchiveDay(date: string, signal?: AbortSignal): Promise<Edition> {
+  return getJSON<Edition>(`/archive/${encodeURIComponent(date)}`, signal);
+}
+
+/** Full-text search over live and archived editions. */
+export function fetchSearch(
+  query: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  return getJSON<SearchResponse>(`/search?${params.toString()}`, signal);
 }

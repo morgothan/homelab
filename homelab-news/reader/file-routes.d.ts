@@ -41,9 +41,27 @@ declare module "virtual:file-routes" {
       $$route?: undefined;
     },
     {
+      path: "/archive";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive"), Extract<"default", keyof typeof import("./src/routes/archive")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/archive/:date";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/[date]"), Extract<"ArchiveDay" | "default", keyof typeof import("./src/routes/archive/[date]")>>>;
+      $$route?: undefined;
+    },
+    {
       path: "/";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/index"), Extract<"default", keyof typeof import("./src/routes/index")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/search";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"default", keyof typeof import("./src/routes/search")>>>;
       $$route?: undefined;
     }
   ];
@@ -66,6 +84,31 @@ declare module "virtual:file-routes" {
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/[...404]"), Extract<"default", keyof typeof import("./src/routes/[...404]")>>>;
       $$route?: undefined;
       children?: undefined;
+    },
+    {
+      path: "/search";
+      id: "/search";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"default", keyof typeof import("./src/routes/search")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
+      path: "/archive";
+      id: "/archive";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive"), Extract<"default", keyof typeof import("./src/routes/archive")>>>;
+      $$route?: undefined;
+      children: readonly [
+        {
+          path: "/:date";
+          id: "/:date";
+          page: true;
+          $component: FileRouteLazyRef<Pick<typeof import("./src/routes/archive/[date]"), Extract<"ArchiveDay" | "default", keyof typeof import("./src/routes/archive/[date]")>>>;
+          $$route?: undefined;
+          children?: undefined;
+        }
+      ];
     }
   ];
 }

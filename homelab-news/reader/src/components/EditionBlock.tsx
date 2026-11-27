@@ -1,19 +1,7 @@
 import { For, Show } from "solid-js";
 import type { Edition } from "../api";
+import { editionDate } from "../dates";
 import ArticleCard from "./ArticleCard";
-
-/** "Friday, November 27, 2026", parsed in UTC so the date never shifts. */
-function editionDate(value: string): string {
-  const [year, month, day] = value.split("-").map(Number);
-  if (!year || !month || !day) return value;
-  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 /** Classic kicker cycles per section (mirrors templates.py). */
 const SECTION_KICKERS: Record<string, string[]> = {
