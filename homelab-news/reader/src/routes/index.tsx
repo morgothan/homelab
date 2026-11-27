@@ -1,13 +1,53 @@
-/** Front Page placeholder; Task 6 replaces it with the live edition. */
+import { For, Show, onSettled } from "solid-js";
+import EditionBlock from "../components/EditionBlock";
+import Sentinel from "../components/Sentinel";
+import { createFeedStore } from "../feed";
+
+/** Front Page: newest editions first, endless scroll, live top-edition poll. */
 export default function FrontPage() {
+  const store = createFeedStore();
+  const sentinelDisabled = () => store.loading() || store.exhausted() || store.error() !== null;
+
+  onSettled(() => {
+    void store.loadMore();
+    const timer = setInterval(() => void store.refreshLive(), 60_000);
+    return () => clearInterval(timer);
+  });
+
   return (
-    <article class="page-lead">
-      <p class="kicker">Front Page</p>
-      <h1 class="page-title">Reader preview</h1>
-      <p class="page-deck">
-        The Solid client scaffold is served from /reader/ while the classic pages
-        remain authoritative.
-      </p>
-    </article>
+    <div class="feed">
+      <Show when={store.error()}>
+        {(error) => (
+          <div class="feed-error" role="alert">
+            <p>Could not load the front page: {error()}</p>
+            <button class="feed-retry" onClick={() => void store.loadMore()}>
+              Try again
+            </button>
+          </div>
+        )}
+      </Show>
+
+      <Show when={store.loading() && store.editions().length === 0}>
+        <p class="feed-loading">Loading the front page…</p>
+      </Show>
+
+      <Show when={store.editions().length === 0 && !store.loading() && store.error() === null}>
+        <p class="feed-empty">No editions have been published yet.</p>
+      </Show>
+
+      <div class="feed-list">
+        <For each={store.editions()}>
+          {(edition) => <EditionBlock edition={edition} />}
+        </For>
+      </div>
+
+      <Show when={store.exhausted() && store.editions().length > 0}>
+        <p class="feed-exhausted">End of the archive — no earlier editions.</p>
+      </Show>
+
+      <Show when={!store.exhausted()}>
+        <Sentinel onVisible={() => void store.loadMore()} disabled={sentinelDisabled} />
+      </Show>
+    </div>
   );
 }
