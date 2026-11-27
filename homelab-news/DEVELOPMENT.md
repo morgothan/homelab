@@ -24,8 +24,9 @@ purpose.
   and same-service correlation.
 - `search.py` owns the archived-article full-text index (SQLite FTS5).
 - `reader.py` owns reader feed projections and the archive/feed index builders.
-  The daily worker and startup backfill call it; the web process only reads
-  `reader_feed.json`.
+  The daily worker and startup backfill call it; the web process reads
+  `reader_feed.json` for history and projects the live today/rolling documents
+  for the feed and Current Events endpoints.
 - `reader_api.py` owns the JSON endpoints that serve the feed index (meta, feed,
   archive day, search). `reader_ops.py` owns the live operational endpoints
   (current, wire, blotter, entertainment, trends, services, investigations).

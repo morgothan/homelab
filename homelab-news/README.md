@@ -47,7 +47,7 @@ The Solid reader owns the root routes; each page is a client route that fetches 
 | **Investigations** | `/investigations` | Durable Investigation Desk reports, grouped by recurring condition | Persisted per investigation |
 | **Investigation report** | `/investigations/{id}` | One Investigation Desk report | Persisted per investigation |
 
-Any other top-level path returns the client shell; `/api/*`, `/classic/*`, `/assets/*`, and `/reader/*` are reserved and never fall through to it.
+Any other top-level path returns the client shell; `/api/*`, `/classic/*`, and `/assets/*` are reserved for their own handlers, and `/reader/*` is reserved for redirects to root paths.
 
 ### Classic fallback
 
@@ -58,7 +58,7 @@ The server-rendered newspaper is still served under `/classic` for comparison an
 | Endpoint | Returns | Notes |
 |----------|---------|-------|
 | `GET /api/reader/meta` | Publication name and ordered section list | Cached 5 minutes |
-| `GET /api/reader/feed?before=YYYY-MM-DD&limit=N` | Published editions, newest first, with a `next_before` cursor | Default 8, max 30; reads only the feed index |
+| `GET /api/reader/feed?before=YYYY-MM-DD&limit=N` | Published editions, newest first, with a `next_before` cursor | Default 8, max 30; reads the feed index plus `today.json` for the live edition |
 | `GET /api/reader/archive` | Editions grouped by month with headlines and article counts | Reads only the feed index; cached 5 minutes |
 | `GET /api/reader/archive/{date}` | One projected edition | Reads only the feed index; cached 1 hour; 404 when unknown |
 | `GET /api/reader/search?q=…&limit=N` | Matches from today, Current Events, and the archive | Default 25, max 50 |
@@ -73,7 +73,7 @@ The server-rendered newspaper is still served under `/classic` for comparison an
 | `GET /api/reader/investigations/group/{id}?offset=0&limit=N` | Paged full reports for one group | Default 50, max 100 |
 | `GET /api/reader/investigations/{report_id}` | One archived report | Cached 5 minutes |
 
-Feed and archive endpoints never read the raw per-day archive files: the daily worker projects each archived edition into `reader_feed.json`, so browsing history costs one small index read rather than parsing a 20 MB investigation archive.
+Archive endpoints read only the feed index, and feed endpoints never read the raw per-day archive files: the daily worker projects each archived edition into `reader_feed.json`, so browsing history costs one small index read rather than parsing a 20 MB investigation archive. The feed additionally projects the live `today.json` edition, replacing any archived copy of that date.
 
 Operational editions also run an automatic Investigation Desk. A low-cost LLM
 triage pass asks whether each substantive incident has a realistically established
@@ -89,7 +89,7 @@ Generated articles use newspaper-style sections such as **City Hall**, **Public 
 
 ### Appearance
 
-The reader follows an NYT-inspired broadsheet layout: a blackletter **Chomsky** masthead (SIL Open Font License, bundled at `reader/src/assets/fonts/Chomsky.otf`), **Playfair Display** headlines from the `@fontsource/playfair-display` package (also OFL), and Georgia for body copy. Masthead text comes from `SITE_NAME`; the client's default matches the server-rendered pages.
+The reader follows an NYT-inspired broadsheet layout: a blackletter **Chomsky** masthead (SIL Open Font License, bundled at `reader/src/assets/fonts/Chomsky.otf`), **Playfair Display** headlines from the `@fontsource/playfair-display` package (also OFL), and Georgia for body copy. The classic HTML masthead and document title use `config.SITE_NAME`; the Solid client's masthead and document title are the literal `The Sketchy As Fuckistan Times` in `reader/src/config.ts`, and `/api/reader/meta` reports `SITE_NAME`.
 
 ## Architecture
 
@@ -109,7 +109,7 @@ The news workers collect and persist raw observations before calling the LLM. Du
 
 ### Reader client
 
-The Dockerfile is multi-stage. A `node:24-alpine` stage installs `homelab-news/reader`, runs the Vite/Solid build, and copies the client output (`dist/client`) to `/reader-static` in the final Python image. `READER_BASE` is baked into asset URLs at build time: the Dockerfile defaults to `/` for the live root mount, while `/reader/` previewed the app behind the retired mount. The final image contains no Node runtime. FastAPI serves the shell at `/` with `no-cache`, mounts `/assets` as year-long immutable files, and returns the shell for client routes while leaving API, classic, asset, and legacy-mount 404s intact.
+The Dockerfile is multi-stage. A `node:24-alpine` stage installs `homelab-news/reader`, runs the Vite/Solid build, and copies the client output (`dist/client`) to `/reader-static` in the final Python image. `READER_BASE` is baked into asset URLs at build time: the Dockerfile defaults to `/` for the live root mount, while `/reader/` previewed the app behind the retired mount. The final image contains no Node runtime. FastAPI serves the shell at `/` with `no-cache`, mounts `/assets` as year-long immutable files, and returns the shell for client routes while leaving API and classic 404s intact. The retired `/reader/*` mount redirects to root paths, so an unknown `/reader/` target ends at the shell after the redirect.
 
 The frontend needs Node 24: `solid-js` 2.0 requires a newer engine than the host's Node 20.19. See `DEVELOPMENT.md` for the container-based test and build commands. Generated `reader/dist` and `reader/node_modules` are both gitignored and dockerignored.
 
@@ -188,7 +188,7 @@ All configuration is supplied through environment variables. Values containing c
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SITE_NAME` | Publication name shown in the masthead of both the reader and classic pages | `The Sketchy As Fuckistan Times` |
+| `SITE_NAME` | Publication name used by the classic HTML masthead and document title, and reported by `/api/reader/meta`; the Solid client masthead is a literal in `reader/src/config.ts` | `The Sketchy As Fuckistan Times` |
 | `DATA_DIR` | Persistent state directory | `/data` |
 | `READER_STATIC_DIR` | Directory holding the built Solid reader (shell and hashed assets) | `/reader-static` |
 | `VLLM_URL` | Base URL of the OpenAI-compatible inference endpoint (served by vLLM or TensorFold) | Empty |
