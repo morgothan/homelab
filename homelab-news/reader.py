@@ -50,8 +50,9 @@ def project_edition(record: dict) -> dict:
     """Project one archive day into the reader feed shape.
 
     The lead is the first article that is not a Seerr library-addition card; when
-    every article is one, the edition has no lead and all articles are grouped by
-    section in SECTION_ORDER.
+    every article is one, the edition has no lead. Remaining articles are grouped
+    into an ordered list of ``{"name", "articles"}`` section blocks in SECTION_ORDER,
+    omitting empty sections.
     """
     articles = [item for item in (record.get("newspaper") or []) if isinstance(item, dict)]
     lead = None
@@ -61,11 +62,11 @@ def project_edition(record: dict) -> dict:
             lead = _project_article(article)
         else:
             remaining.append(_project_article(article))
-    sections = {}
+    sections = []
     for name in SECTION_ORDER:
         grouped = [article for article in remaining if article["section"] == name]
         if grouped:
-            sections[name] = grouped
+            sections.append({"name": name, "articles": grouped})
     return {
         "date": str(record.get("date") or ""),
         "built_at": record.get("built_at"),

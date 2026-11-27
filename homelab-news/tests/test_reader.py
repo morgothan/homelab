@@ -20,6 +20,14 @@ def _article(headline, section, blurb="", **extra):
     return article
 
 
+def _articles_in(edition, name):
+    """Return the articles of the named section block, or an empty list."""
+    for group in edition["sections"]:
+        if group["name"] == name:
+            return group["articles"]
+    return []
+
+
 class ConfigTests(unittest.TestCase):
     def test_reader_feed_file_lives_in_data_dir(self):
         self.assertEqual(config.READER_FEED_FILE, os.path.join(config.DATA_DIR, "reader_feed.json"))
@@ -38,7 +46,7 @@ class ProjectEditionTests(unittest.TestCase):
         }
         edition = reader.project_edition(record)
         self.assertEqual(edition["lead"]["headline"], "Council Meets")
-        self.assertNotIn("lead", edition["sections"].get("City Hall", []))
+        self.assertEqual(_articles_in(edition, "City Hall"), [])
 
     def test_all_media_edition_has_no_lead(self):
         record = {
@@ -50,7 +58,7 @@ class ProjectEditionTests(unittest.TestCase):
         edition = reader.project_edition(record)
         self.assertIsNone(edition["lead"])
         self.assertEqual(
-            [group["headline"] for group in edition["sections"]["Arts & Entertainment"]],
+            [article["headline"] for article in _articles_in(edition, "Arts & Entertainment")],
             ["2 New Library Additions"],
         )
 
@@ -64,7 +72,10 @@ class ProjectEditionTests(unittest.TestCase):
             ],
         }
         edition = reader.project_edition(record)
-        self.assertEqual(list(edition["sections"]), ["City Hall", "Public Works"])
+        self.assertEqual(
+            [group["name"] for group in edition["sections"]], ["City Hall", "Public Works"]
+        )
+        self.assertEqual([set(group) for group in edition["sections"]], [{"name", "articles"}, {"name", "articles"}])
 
     def test_unknown_and_empty_sections_fall_back_to_city_hall(self):
         record = {
@@ -76,13 +87,13 @@ class ProjectEditionTests(unittest.TestCase):
             ],
         }
         edition = reader.project_edition(record)
-        headlines = [group["headline"] for group in edition["sections"]["City Hall"]]
+        headlines = [article["headline"] for article in _articles_in(edition, "City Hall")]
         self.assertEqual(headlines, ["Odd Story", "Blank Story"])
 
     def test_empty_newspaper_has_no_lead_or_sections(self):
         edition = reader.project_edition({"date": "2026-11-20", "newspaper": []})
         self.assertIsNone(edition["lead"])
-        self.assertEqual(edition["sections"], {})
+        self.assertEqual(edition["sections"], [])
 
     def test_media_additions_and_source_survive_projection(self):
         record = {
@@ -98,7 +109,7 @@ class ProjectEditionTests(unittest.TestCase):
             ],
         }
         edition = reader.project_edition(record)
-        addition = edition["sections"]["Arts & Entertainment"][0]
+        addition = _articles_in(edition, "Arts & Entertainment")[0]
         self.assertEqual(addition["source"], SEERR)
         self.assertEqual(addition["media_additions"], ["Alpha (2026)", "Beta (2025)"])
 
@@ -182,6 +193,7 @@ class RebuildTests(unittest.TestCase):
             feed = json.load(handle)
         self.assertEqual([edition["date"] for edition in feed["editions"]], ["2026-11-20", "2026-11-19"])
         self.assertEqual(feed["editions"][0]["lead"]["headline"], "Newer Story")
+        self.assertIsInstance(feed["editions"][0]["sections"], list)
         self.assertIsInstance(datetime.fromisoformat(feed["generated_at"]), datetime)
 
     def test_feed_excludes_operational_fields(self):
