@@ -30,9 +30,9 @@ function countLabel(count: number, singular: string, plural = `${singular}s`): s
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
-/** Period reports carry their scope's key field, with `period` as the human label. */
+/** Period reports carry their scope's key field; `period` is the human label when present. */
 function reportLabel(report: TrendReport): string {
-  return report.year ?? report.month ?? report.period ?? report.week_start ?? "";
+  return report.year ?? report.period ?? report.month ?? report.week_start ?? "";
 }
 
 function TrendArticle(props: { article: Article }) {

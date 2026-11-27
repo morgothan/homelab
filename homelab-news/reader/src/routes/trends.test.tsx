@@ -100,7 +100,8 @@ const TRENDS: TrendsResponse = {
     ],
     monthly: [
       {
-        period: "2026-11",
+        month: "2026-11",
+        period: "November 2026",
         built_at: "2026-11-21T00:00:00+00:00",
         articles: [{ headline: "Monthly lead", blurb: "November at a glance.", section: "Weather" }],
       },
@@ -165,7 +166,7 @@ describe("TrendsPage", () => {
       .toEqual(["TLS expiry", "disk pressure"]);
 
     expect([...container.querySelectorAll(".trend-report-label")].map((node) => node.textContent))
-      .toEqual(["2026", "2026-11", "Week of Nov 23"]);
+      .toEqual(["2026", "November 2026", "Week of Nov 23"]);
     expect([...container.querySelectorAll(".trend-article-headline")].map((node) => node.textContent))
       .toEqual(["Annual lead", "Monthly lead", "Weekly lead"]);
     expect([...container.querySelectorAll(".trend-report-bans .trend-ban-item")]
