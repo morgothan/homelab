@@ -113,6 +113,33 @@ class ReaderStaticTests(unittest.TestCase):
         self.assertEqual(response.status_code, 308)
         self.assertEqual(response.headers["location"], "/search?q=traefik")
 
+        response = self.client.get("/reader/archive/2026-11-25?x=1", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        self.assertEqual(response.headers["location"], "/archive/2026-11-25?x=1")
+
+    def test_bare_reader_ignores_a_path_query(self):
+        response = self.client.get("/reader?path=//evil.com", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        location = response.headers["location"]
+        self.assertEqual(location, "/?path=//evil.com")
+        self.assertFalse(location.startswith("//"))
+
+    def test_double_slash_reader_path_stays_on_site(self):
+        for path, expected in (
+            ("/reader//evil.com", "/evil.com"),
+            ("/reader/%5Cevil.com", "/evil.com"),
+        ):
+            with self.subTest(path=path):
+                response = self.client.get(path, follow_redirects=False)
+                self.assertEqual(response.status_code, 308)
+                self.assertEqual(response.headers["location"], expected)
+                self.assertFalse(response.headers["location"].startswith("//"))
+
+    def test_reader_trailing_slash_redirects_to_root(self):
+        response = self.client.get("/reader/", follow_redirects=False)
+        self.assertEqual(response.status_code, 308)
+        self.assertEqual(response.headers["location"], "/")
+
     def test_root_favicon_and_health_stay_unshadowed(self):
         self.assertEqual(self.client.get("/health").json()["status"], "ok")
         self.assertIn("svg", self.client.get("/favicon.svg").headers["content-type"])

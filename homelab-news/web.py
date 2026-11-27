@@ -84,12 +84,24 @@ if os.path.isdir(_reader_assets):
     app.mount("/assets", ImmutableStaticFiles(directory=_reader_assets), name="reader-assets")
 
 
+def _reader_query(request: Request) -> str:
+    return f"?{request.url.query}" if request.url.query else ""
+
+
 @app.get("/reader", include_in_schema=False)
+async def reader_legacy_root(request: Request):
+    """Redirect the bare /reader mount to the site root."""
+    return RedirectResponse(url=f"/{_reader_query(request)}", status_code=308)
+
+
 @app.get("/reader/{path:path}", include_in_schema=False)
-async def reader_legacy(request: Request, path: str = ""):
-    """Redirect old /reader/ links to their root-mounted equivalents."""
-    query = f"?{request.url.query}" if request.url.query else ""
-    return RedirectResponse(url=f"/{path}{query}", status_code=308)
+async def reader_legacy_path(request: Request, path: str):
+    """Redirect old /reader/ links to root paths, never off-site."""
+    # Strip any leading slashes/backslashes so the emitted Location starts with
+    # exactly one "/": "//host" or "/\\host" would otherwise be protocol-relative.
+    safe = path.lstrip("/\\")
+    target = f"/{safe}" if safe else "/"
+    return RedirectResponse(url=target + _reader_query(request), status_code=308)
 
 
 def load_redacted(path):
