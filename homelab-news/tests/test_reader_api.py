@@ -158,7 +158,20 @@ class FeedTests(ReaderApiTestCase):
         self.assertEqual(payload["editions"][0]["built_at"], "2026-11-27T12:00:00+00:00")
         self.assertEqual(payload["editions"][0]["lead"]["headline"], "Live Today")
 
-    def test_stale_live_date_does_not_hide_newer_archive_editions(self):
+    def _feed_pages(self, limit=1):
+        pages = []
+        before = None
+        while True:
+            params = {"limit": limit}
+            if before:
+                params["before"] = before
+            payload = self.client.get("/api/reader/feed", params=params).json()
+            pages.append(payload)
+            before = payload["next_before"]
+            if before is None:
+                return pages
+
+    def test_stale_live_date_does_not_hide_newer_archive_edition(self):
         self._write_feed([
             _edition("2026-11-27", ["Archive Twenty Seven"]),
             _edition("2026-11-26", ["Archived Twenty Six"], built_at="2026-11-26T01:00:00+00:00"),
@@ -166,20 +179,25 @@ class FeedTests(ReaderApiTestCase):
         _write_json(self.today_path, _today("2026-11-26", "Live Twenty Six",
                                             built_at="2026-11-26T12:00:00+00:00"))
 
-        collected = []
-        before = None
-        while True:
-            params = {"limit": 1}
-            if before:
-                params["before"] = before
-            payload = self.client.get("/api/reader/feed", params=params).json()
-            collected.extend(edition["date"] for edition in payload["editions"])
-            before = payload["next_before"]
-            if before is None:
-                break
+        pages = self._feed_pages()
 
-        self.assertEqual(collected, ["2026-11-27", "2026-11-26"])
-        self.assertIn("2026-11-27", collected)
+        self.assertEqual([page["editions"][0]["date"] for page in pages],
+                         ["2026-11-27", "2026-11-26"])
+        self.assertEqual(pages[1]["editions"][0]["lead"]["headline"], "Live Twenty Six")
+        self.assertEqual(pages[1]["editions"][0]["built_at"], "2026-11-26T12:00:00+00:00")
+        self.assertIsNone(pages[1]["next_before"])
+
+    def test_stale_live_date_is_reachable_when_archive_has_no_copy(self):
+        self._write_feed([_edition("2026-11-27", ["Archive Twenty Seven"])])
+        _write_json(self.today_path, _today("2026-11-26", "Live Twenty Six",
+                                            built_at="2026-11-26T12:00:00+00:00"))
+
+        pages = self._feed_pages()
+
+        self.assertEqual(pages[0]["editions"][0]["date"], "2026-11-27")
+        self.assertEqual(pages[1]["editions"][0]["date"], "2026-11-26")
+        self.assertEqual(pages[1]["editions"][0]["lead"]["headline"], "Live Twenty Six")
+        self.assertIsNone(pages[1]["next_before"])
 
     def test_cursor_pages_tile_feed_without_gaps_or_overlap(self):
         dates = list(reversed(_dates_span("2026-11-20", 8)))

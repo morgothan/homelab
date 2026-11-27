@@ -119,6 +119,21 @@ def _live_edition() -> dict | None:
     return edition
 
 
+def _feed_stream() -> list[dict]:
+    """Return live and archived editions as one deduplicated newest-first stream.
+
+    The live projection replaces an archived copy of the same date. It stays in
+    the stream for cursor pages too, so a stale live date cannot be skipped.
+    """
+    editions = _editions()
+    live = _live_edition()
+    if live is None:
+        return editions
+    stream = [live] + [edition for edition in editions if edition["date"] != live["date"]]
+    stream.sort(key=lambda edition: edition["date"], reverse=True)
+    return stream
+
+
 def _clamp(value: int, maximum: int) -> int:
     return max(1, min(int(value), maximum))
 
@@ -165,26 +180,19 @@ def feed(before: str | None = None, limit: int = 8):
     limit = _clamp(limit, FEED_LIMIT_MAX)
     if before is not None and not _valid_date(before):
         raise HTTPException(status_code=400, detail="before must be YYYY-MM-DD")
-    editions = _editions()
+    stream = _feed_stream()
     if before is None:
-        live = _live_edition()
-        if live:
-            # Replace only the same-date archived copy; a stale live date must
-            # not hide archived editions that are newer than today.json.
-            pool = [live] + [edition for edition in editions if edition["date"] != live["date"]]
-            pool.sort(key=lambda edition: edition["date"], reverse=True)
-        else:
-            pool = editions
+        pool = stream
     else:
         # ``before`` is an inclusive upper bound so the cursor returned as the
         # previous page's oldest date minus one day tiles every date without gaps.
-        pool = [edition for edition in editions if edition["date"] <= before]
+        pool = [edition for edition in stream if edition["date"] <= before]
     page = pool[:limit]
     if not page:
         next_before = None
     else:
         oldest = page[-1]["date"]
-        has_older = any(edition["date"] < oldest for edition in editions)
+        has_older = any(edition["date"] < oldest for edition in stream)
         next_before = ((calendar_date.fromisoformat(oldest) - timedelta(days=1)).isoformat()
                        if has_older else None)
     return JSONResponse(
