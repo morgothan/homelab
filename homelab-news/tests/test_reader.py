@@ -224,6 +224,24 @@ class RebuildTests(unittest.TestCase):
             feed = json.load(handle)
         self.assertEqual([edition["date"] for edition in feed["editions"]], ["2026-11-19"])
 
+    def test_malformed_day_is_skipped_and_valid_day_survives(self):
+        self._write_day("2026-11-19", [_article("Older Story", "Weather")])
+        for date, record in (
+            ("2026-11-20", {"date": "2026-11-20", "docker_issues": 5}),
+            ("2026-11-21", {"date": "2026-11-21", "newspaper": 7}),
+        ):
+            with open(os.path.join(self.archive_dir, f"{date}.json"), "w", encoding="utf-8") as handle:
+                json.dump(record, handle)
+        count = reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+
+        self.assertEqual(count, 1)
+        with open(self.index_path, encoding="utf-8") as handle:
+            index = json.load(handle)
+        self.assertEqual(index, [{"date": "2026-11-19", "headline": "Older Story", "n_issues": 0}])
+        with open(self.feed_path, encoding="utf-8") as handle:
+            feed = json.load(handle)
+        self.assertEqual([edition["date"] for edition in feed["editions"]], ["2026-11-19"])
+
     def test_rebuild_is_idempotent(self):
         self._write_day("2026-11-20", [_article("Story", "Weather")])
         reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)

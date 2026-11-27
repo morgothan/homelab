@@ -77,8 +77,23 @@ def project_edition(record: dict) -> dict:
     }
 
 
-def _scan_archive(archive_dir: str) -> tuple[list[dict], list[dict]]:
-    """Scan ARCHIVE_DIR once, returning index entries and feed editions newest-first."""
+def _index_entry(record: dict, date: str) -> dict:
+    """Build an archive-index entry from a day record's operational fields."""
+    articles = [item for item in (record.get("newspaper") or []) if isinstance(item, dict)]
+    return {
+        "date": date,
+        "headline": str(articles[0].get("headline") or "") if articles else "",
+        "n_issues": len(record.get("docker_issues") or []) + len(record.get("loki_issues") or []),
+    }
+
+
+def _scan_archive(archive_dir: str, include_index: bool = True) -> tuple[list[dict], list[dict]]:
+    """Scan ARCHIVE_DIR once, returning index entries and feed editions newest-first.
+
+    Malformed day records (bad JSON, or JSON with wrong field types) are logged and
+    skipped individually so one damaged day cannot drop the valid editions around it.
+    ``include_index=False`` skips operational-field parsing for the feed-only path.
+    """
     try:
         names = sorted(
             (name for name in os.listdir(archive_dir) if name.endswith(".json") and name != "index.json"),
@@ -98,13 +113,15 @@ def _scan_archive(archive_dir: str) -> tuple[list[dict], list[dict]]:
         date = name[:-5]  # strip .json
         if not record.get("date"):
             record = {**record, "date": date}
-        articles = [item for item in (record.get("newspaper") or []) if isinstance(item, dict)]
-        entries.append({
-            "date": date,
-            "headline": str(articles[0].get("headline") or "") if articles else "",
-            "n_issues": len(record.get("docker_issues") or []) + len(record.get("loki_issues") or []),
-        })
-        editions.append(project_edition(record))
+        try:
+            edition = project_edition(record)
+            entry = _index_entry(record, date) if include_index else None
+        except (TypeError, AttributeError) as error:
+            log.warning("Skipping malformed archive day %s: %s", path, error)
+            continue
+        if entry is not None:
+            entries.append(entry)
+        editions.append(edition)
     return entries, editions
 
 
@@ -118,7 +135,7 @@ def _write_feed(feed_path: str, editions: list[dict]) -> None:
 
 def rebuild_reader_feed(archive_dir: str, out_path: str) -> int:
     """Rebuild only the reader feed from ARCHIVE_DIR, returning the edition count."""
-    _, editions = _scan_archive(archive_dir)
+    _, editions = _scan_archive(archive_dir, include_index=False)
     _write_feed(out_path, editions)
     return len(editions)
 
