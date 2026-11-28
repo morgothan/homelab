@@ -496,7 +496,7 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
         # the archived report so the response and the archive agree.
         from reader_ops import find_investigation_report
 
-        archived = find_investigation_report(report["id"])
+        archived = await asyncio.to_thread(find_investigation_report, report["id"])
         if archived is not None:
             return archived
     return report

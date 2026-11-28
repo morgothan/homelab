@@ -173,23 +173,43 @@ class InvestigateStoryTests(unittest.TestCase):
 
     def test_already_archived_id_returns_the_archived_report(self):
         report_id = investigations.article_fingerprint(self.ARTICLE)
+        lookup_threads = []
         archived = {
             "id": report_id, "headline": self.ARTICLE["headline"],
             "investigated_at": "2026-11-20T10:00:00+00:00",
             "confidence": "high", "status": "complete",
             "finding": "The archived finding.", "impact": "Archived impact.",
         }
+
+        def lookup(rid):
+            lookup_threads.append(threading.current_thread())
+            return archived if rid == report_id else None
+
         with patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)), \
                 patch.object(investigations, "persist_investigations",
                              MagicMock(return_value=[])) as persist, \
-                patch("reader_ops.find_investigation_report",
-                      lambda rid: archived if rid == report_id else None):
+                patch("reader_ops.find_investigation_report", lookup):
             report = asyncio.run(investigations.investigate_story(
                 article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
                 llm_url="http://model", llm_model="local", llm_timeout=5,
             ))
         self.assertEqual(report, archived)
         persist.assert_called_once()
+        self.assertEqual(len(lookup_threads), 1)
+        self.assertIsNot(lookup_threads[0], threading.main_thread())
+
+    def test_already_archived_id_with_lookup_miss_returns_the_fresh_report(self):
+        with patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)), \
+                patch.object(investigations, "persist_investigations",
+                             MagicMock(return_value=[])), \
+                patch("reader_ops.find_investigation_report", lambda rid: None):
+            report = asyncio.run(investigations.investigate_story(
+                article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
+                llm_url="http://model", llm_model="local", llm_timeout=5,
+            ))
+        self.assertEqual(report["id"], investigations.article_fingerprint(self.ARTICLE))
+        self.assertEqual(report["triage_reason"], "Requested by reader")
+        self.assertEqual(report["finding"], self.ANALYSIS["finding"])
 
     def test_persistence_runs_off_the_event_loop(self):
         threads = []
