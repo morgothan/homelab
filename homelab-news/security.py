@@ -555,6 +555,32 @@ def _fmt_duration(seconds: float) -> str:
 
 # ── IP enrichment (geo/ASN/abuse/CTI) ────────────────────────────────────────
 
+_enrichment_task: "asyncio.Task | None" = None
+
+
+def _enrichment_done(task: "asyncio.Task") -> None:
+    """Clear the single-flight guard and log (never re-raise) a failed run."""
+    global _enrichment_task
+    if _enrichment_task is task:
+        _enrichment_task = None
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log.warning("IP enrichment failed: %s", exc)
+
+
+def schedule_enrichment(ips: list[str], abuse_only_ips: "set[str]") -> bool:
+    """Start background enrichment unless a run is already in flight."""
+    global _enrichment_task
+    if _enrichment_task is not None and not _enrichment_task.done():
+        return False
+    task = asyncio.get_running_loop().create_task(enrich_ips(ips, abuse_only_ips=abuse_only_ips))
+    _enrichment_task = task
+    task.add_done_callback(_enrichment_done)
+    return True
+
+
 async def enrich_ips(
     ips: list[str],
     abuse_only_ips: "set[str] | None" = None,
@@ -855,6 +881,11 @@ def _parse_access_log_hits(raw: str, cutoff: datetime) -> dict[str, list[tuple[d
     return ip_hits
 
 
+def _read_and_parse_access_log(path: str, max_bytes: int, cutoff: datetime) -> dict[str, list[tuple[datetime, str]]]:
+    """Read the access-log tail and parse it; runs off the event loop."""
+    return _parse_access_log_hits(_read_access_log_tail(path, max_bytes), cutoff)
+
+
 def _build_probes(
     access_hits: dict[str, list[tuple[datetime, str]]],
     banned_ips: set[str],
@@ -1055,14 +1086,13 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
     access_hits: dict[str, list[tuple[datetime, str]]] = {}
     if os.path.exists(TRAEFIK_ACCESS_LOG):
         try:
-            loop = asyncio.get_running_loop()
-            raw = await asyncio.wait_for(
-                loop.run_in_executor(
-                    None, _read_access_log_tail, TRAEFIK_ACCESS_LOG, ACCESS_LOG_TAIL_MB * 1024 * 1024
+            access_hits = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _read_and_parse_access_log,
+                    TRAEFIK_ACCESS_LOG, ACCESS_LOG_TAIL_MB * 1024 * 1024, cutoff,
                 ),
                 timeout=30.0,
             )
-            access_hits = _parse_access_log_hits(raw, cutoff)
         except Exception as e:
             log.warning("Failed to read Traefik access log: %s", e)
 

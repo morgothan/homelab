@@ -121,7 +121,7 @@ class ReaderOpsTestCase(unittest.TestCase):
         }]
         for module, attribute, value in (
             (blotter_module, "check_fail2ban_bans", fake_bans),
-            (reader_ops, "_enrich_async", fake_enrich),
+            (reader_ops, "schedule_enrichment", fake_enrich),
             (reader_ops, "_suggest_asn_blocks", lambda rows: suggestions),
             (reader_ops, "check_asn_blocks", lambda: blocks),
         ):
@@ -442,7 +442,7 @@ class BlotterTests(ReaderOpsTestCase):
             return {}
 
         for module, attribute, value in (
-            (web, "enrich_ips", no_enrich),
+            (web, "schedule_enrichment", lambda ips, abuse_only_ips=None: False),
             (web, "_suggest_asn_blocks", lambda bans: []),
             (web, "check_asn_blocks", lambda: []),
         ):
@@ -889,7 +889,7 @@ class ClassicBansTests(ReaderOpsTestCase):
         import web
         for module, attribute, value in (
             (blotter_module, "check_fail2ban_bans", fail),
-            (web, "enrich_ips", no_enrich),
+            (web, "schedule_enrichment", lambda ips, abuse_only_ips=None: False),
             (web, "_suggest_asn_blocks", lambda rows: []),
             (web, "check_asn_blocks", lambda: []),
         ):

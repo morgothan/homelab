@@ -38,7 +38,7 @@ from templates import (
     log_card, containers_card, updates_card, update_howto, alerts_card,
 )
 from security import (
-    enrich_ips, _suggest_asn_blocks, check_asn_blocks,
+    enrich_ips, schedule_enrichment, _suggest_asn_blocks, check_asn_blocks,
 )
 from containers import get_container_status, get_container_status_async
 from runtime import configure_logging
@@ -567,7 +567,7 @@ async def api_bans():
     # Only query AbuseIPDB for IPs that actually connected (cf-fail2ban + probes);
     # CrowdSec preemptive blocks never touched the server so skip them there.
     cf_ban_ips = {b["ip"] for b in cf_bans}
-    asyncio.create_task(enrich_ips([b["ip"] for b in bans], abuse_only_ips=cf_ban_ips))
+    schedule_enrichment([b["ip"] for b in bans], cf_ban_ips)
     asn_suggestions = _suggest_asn_blocks(bans)
     asn_blocks      = check_asn_blocks()
     # Return only the first page of CS rows; JS fetches more via /api/cs-bans

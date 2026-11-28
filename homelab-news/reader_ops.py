@@ -24,7 +24,7 @@ from investigations import grouped_archive
 import media
 from reader_common import cache_headers, clamp, load_redacted, offset as _offset_value, record_date, text
 from reader import project_edition
-from security import check_asn_blocks, enrich_ips, _suggest_asn_blocks
+from security import check_asn_blocks, schedule_enrichment, _suggest_asn_blocks
 from templates import update_howto
 from blotter import get_blotter
 
@@ -46,11 +46,6 @@ def _group_leader_id(group: dict) -> str:
     """Return the leader (newest) report id that identifies a group."""
     reports = group.get("reports") or []
     return text(reports[0].get("id")) if reports else ""
-
-
-def _enrich_async(ips: list[str], abuse_only_ips: set[str]) -> None:
-    """Schedule abuse/geo enrichment without blocking the response."""
-    asyncio.create_task(enrich_ips(ips, abuse_only_ips=abuse_only_ips))
 
 
 def _ban_view(ban: dict) -> dict:
@@ -187,7 +182,7 @@ async def blotter(offset: int = 0, limit: int = 50):
     offset = _offset_value(offset)
     limit = clamp(limit, 1, CS_PAGE_MAX)
 
-    ip_cache = load_redacted(IP_INTEL_FILE)
+    ip_cache = await asyncio.to_thread(load_redacted, IP_INTEL_FILE)
     ip_cache = ip_cache if isinstance(ip_cache, dict) else {}
 
     cf_bans = [ban for ban in bans if ban.get("source") != "crowdsec"]
@@ -203,7 +198,7 @@ async def blotter(offset: int = 0, limit: int = 50):
 
     # Match the classic endpoint: enrich every ban, but only touch AbuseIPDB for
     # IPs that actually connected (CF-fail2ban bans), never preemptive CrowdSec rows.
-    _enrich_async(
+    schedule_enrichment(
         [ban["ip"] for ban in bans if ban.get("ip")],
         {ban["ip"] for ban in cf_bans if ban.get("ip")},
     )
