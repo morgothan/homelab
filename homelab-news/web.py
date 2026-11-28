@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-import time
+import os
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
@@ -11,7 +11,8 @@ from urllib.parse import quote
 from html import escape as _h
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from config import (
     ARCHIVE_DIR, ARCHIVE_INDEX, EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE,
@@ -36,10 +37,13 @@ from templates import (
     log_card, containers_card, updates_card, update_howto, alerts_card,
 )
 from security import (
-    check_fail2ban_bans, enrich_ips, _suggest_asn_blocks, check_asn_blocks,
+    enrich_ips, _suggest_asn_blocks, check_asn_blocks,
 )
 from containers import get_container_status, get_container_status_async
 from runtime import configure_logging
+from blotter import get_blotter
+from reader_api import router as reader_api_router
+from reader_ops import router as reader_ops_router
 
 # Configured at import time (not under __main__) because `web:app` is launched
 # via uvicorn, not as a script; preserves the module's non-standard format.
@@ -47,6 +51,57 @@ configure_logging(fmt="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(reader_api_router)
+app.include_router(reader_ops_router)
+
+# The Solid reader client is built into /reader-static (outside /app, so a
+# source-mounted test run does not hide the build) and served from the root.
+# Server-rendered pages live under /classic.
+READER_STATIC_DIR = os.getenv("READER_STATIC_DIR", "/reader-static")
+_READER_INDEX = os.path.join(READER_STATIC_DIR, "index.html")
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """StaticFiles that marks hashed build assets as permanently cacheable."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+def _reader_shell() -> Response:
+    """The client shell, uncached so deployments swap build assets atomically."""
+    if not os.path.isfile(_READER_INDEX):
+        return Response(content="Reader build unavailable.", status_code=404,
+                        media_type="text/plain")
+    return FileResponse(_READER_INDEX, headers={"Cache-Control": "no-cache"})
+
+
+_reader_assets = os.path.join(READER_STATIC_DIR, "assets")
+if os.path.isdir(_reader_assets):
+    app.mount("/assets", ImmutableStaticFiles(directory=_reader_assets), name="reader-assets")
+
+
+def _reader_query(request: Request) -> str:
+    return f"?{request.url.query}" if request.url.query else ""
+
+
+@app.get("/reader", include_in_schema=False)
+async def reader_legacy_root(request: Request):
+    """Redirect the bare /reader mount to the site root."""
+    return RedirectResponse(url=f"/{_reader_query(request)}", status_code=308)
+
+
+@app.get("/reader/{path:path}", include_in_schema=False)
+async def reader_legacy_path(request: Request, path: str):
+    """Redirect old /reader/ links to root paths, never off-site."""
+    # Strip any leading slashes/backslashes so the emitted Location starts with
+    # exactly one "/": "//host" or "/\\host" would otherwise be protocol-relative.
+    safe = path.lstrip("/\\")
+    target = f"/{safe}" if safe else "/"
+    return RedirectResponse(url=target + _reader_query(request), status_code=308)
 
 
 def load_redacted(path):
@@ -54,11 +109,6 @@ def load_redacted(path):
     return redact_data(load_json(path))
 
 _MEDIA_EVENT_LIMIT = 500
-
-# Blotter cache — check_fail2ban_bans reads up to 60 MB of access log on every call.
-# Cache the result for BLOTTER_TTL seconds; bans change at most every few minutes.
-_blotter_cache: Optional[tuple[list, list, float]] = None  # (bans, probes, ts)
-BLOTTER_TTL = 60
 
 
 def _investigations_html(reports: list[dict]) -> str:
@@ -293,7 +343,7 @@ async def receive_seerr_event(request: Request):
     return JSONResponse({"accepted": True}, status_code=202)
 
 
-@app.get("/")
+@app.get("/classic")
 async def index():
     today = load_redacted(TODAY_FILE)
     updates_raw = load_redacted(UPDATES_FILE) or {}
@@ -318,7 +368,7 @@ async def index():
             '<div class="np-pending">'
             f'Edition unavailable — next update in {UPDATE_INTERVAL // 60} min<br>'
             '<small style="font-size:0.75rem">'
-            '<a href="/current" style="color:var(--gold2)">View rolling report</a>'
+            '<a href="/classic/current" style="color:var(--gold2)">View rolling report</a>'
             '</small></div>'
         )
         page_refresh = UPDATE_INTERVAL
@@ -345,7 +395,7 @@ async def index():
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/current")
+@app.get("/classic/current")
 async def current_events():
     rolling = load_redacted(ROLLING_FILE)
     updates_raw = load_redacted(UPDATES_FILE) or {}
@@ -397,7 +447,7 @@ async def current_events():
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/wire")
+@app.get("/classic/wire")
 async def wire_reports():
     intel = load_redacted(HOMELAB_INTEL_FILE)
     updates_raw = load_redacted(UPDATES_FILE) or {}
@@ -498,7 +548,7 @@ async def wire_reports():
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/blotter")
+@app.get("/classic/blotter")
 async def blotter():
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     body = masthead_rolling(now_str) + nav_bar("blotter") + render_blotter_skeleton()
@@ -510,13 +560,7 @@ _CS_PAGE = 50  # rows per page for CrowdSec infinite scroll
 
 @app.get("/api/bans")
 async def api_bans():
-    global _blotter_cache
-    now = time.monotonic()
-    if _blotter_cache is None or now - _blotter_cache[2] > BLOTTER_TTL:
-        bans, probes = await check_fail2ban_bans()
-        _blotter_cache = (bans, probes, now)
-    else:
-        bans, probes, _ = _blotter_cache
+    bans, probes = await get_blotter()
     ip_cache = load_redacted(IP_INTEL_FILE) or {}
     intel = {b["ip"]: ip_cache.get(b["ip"], {}) for b in bans}
     cf_bans = [b for b in bans if b.get("source") != "crowdsec"]
@@ -540,13 +584,7 @@ async def api_bans():
 
 @app.get("/api/cs-bans")
 async def api_cs_bans(offset: int = 0):
-    global _blotter_cache
-    now = time.monotonic()
-    if _blotter_cache is None or now - _blotter_cache[2] > BLOTTER_TTL:
-        bans, probes = await check_fail2ban_bans()
-        _blotter_cache = (bans, probes, now)
-    else:
-        bans, probes, _ = _blotter_cache
+    bans, probes = await get_blotter()
     cs_bans = [b for b in bans if b.get("source") == "crowdsec"]
     page = cs_bans[offset:offset + _CS_PAGE]
     ip_cache = load_redacted(IP_INTEL_FILE) or {}
@@ -558,7 +596,7 @@ async def api_cs_bans(offset: int = 0):
     })
 
 
-@app.get("/entertainment")
+@app.get("/classic/entertainment")
 async def entertainment():
     data = load_redacted(LIBRARY_SCAN_FILE)
     recent_media = load_redacted(RECENT_MEDIA_FILE) or {}
@@ -578,12 +616,18 @@ async def entertainment():
     return Response(content=page_wrap(body), media_type="text/html; charset=utf-8")
 
 
+@app.get("/classic/detailed")
+async def classic_detailed():
+    return RedirectResponse(url="/classic/current", status_code=301)
+
+
 @app.get("/detailed")
 async def detailed():
-    return RedirectResponse(url="/current", status_code=301)
+    """Old detailed-report link, now a classic alias."""
+    return RedirectResponse(url="/classic/current", status_code=301)
 
 
-@app.get("/archive")
+@app.get("/classic/archive")
 async def archive_index():
     from itertools import groupby
     index = load_redacted(ARCHIVE_INDEX) or []
@@ -617,7 +661,7 @@ async def archive_index():
                 headline = _h(entry["headline"]) if entry.get("headline") else '<span class="c-dim">No articles</span>'
                 n_issues = entry.get("n_issues", 0)
                 rows.append(
-                    f'<a class="arch-day" href="/archive/{_h(d)}">'
+                    f'<a class="arch-day" href="/classic/archive/{_h(d)}">'
                     f'<span class="arch-date">{_h(d)}</span>'
                     f'<span class="arch-headline">{headline}</span>'
                     f'<span class="arch-meta">{n_issues} issues</span></a>'
@@ -644,7 +688,7 @@ async def archive_index():
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/investigations")
+@app.get("/classic/investigations")
 async def investigations_archive():
     reports = load_redacted(INVESTIGATIONS_ARCHIVE_FILE) or []
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -654,7 +698,7 @@ async def investigations_archive():
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/archive/{date_str}")
+@app.get("/classic/archive/{date_str}")
 async def archive_day(date_str: str):
     import os as _os
     from datetime import datetime as _dt
@@ -760,7 +804,7 @@ def render_trend_intelligence(snapshot: dict) -> str:
         evidence = ""
         if dates:
             links = " · ".join(
-                f'<a href="/archive/{_h(value)}">{_h(value)}</a>' for value in dates
+                f'<a href="/classic/archive/{_h(value)}">{_h(value)}</a>' for value in dates
             )
             evidence = f'<div class="arch-meta">Supporting editions: {links}</div>'
         finding_parts.append(
@@ -800,7 +844,7 @@ def render_trend_intelligence(snapshot: dict) -> str:
 
 
 def _service_href(name: str) -> str:
-    return f'/service/{quote(name, safe="")}'
+    return f'/classic/service/{quote(name, safe="")}'
 
 
 _SEVERITY_LABEL = {"error": ("c-err", "ERR"), "warn": ("c-warn", "WRN"), "info": ("c-dim", "INFO")}
@@ -834,7 +878,7 @@ def _search_result_row(headline: str, blurb: str, section: str, meta_label: str,
     )
 
 
-@app.get("/search")
+@app.get("/classic/search")
 async def search_page(q: str = ""):
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     query = q.strip()
@@ -844,10 +888,10 @@ async def search_page(q: str = ""):
         today = load_redacted(TODAY_FILE) or {}
         rolling = load_redacted(ROLLING_FILE) or {}
         current_hits = [
-            (article, "/", "today's front page")
+            (article, "/classic", "today's front page")
             for article in search_current_articles(today.get("newspaper") or [], query)
         ] + [
-            (article, "/current", "current events")
+            (article, "/classic/current", "current events")
             for article in search_current_articles(rolling.get("newspaper") or [], query)
         ]
         rows += "".join(
@@ -857,7 +901,7 @@ async def search_page(q: str = ""):
 
         ensure_index(SEARCH_INDEX_FILE, ARCHIVE_DIR, ARCHIVE_INDEX)
         rows += "".join(
-            _search_result_row(r["headline"], r["blurb"], r["section"], r["date"], f'/archive/{r["date"]}')
+            _search_result_row(r["headline"], r["blurb"], r["section"], r["date"], f'/classic/archive/{r["date"]}')
             for r in search_archive(SEARCH_INDEX_FILE, query)
         )
 
@@ -868,7 +912,7 @@ async def search_page(q: str = ""):
         content = '<div class="arch-empty">Search headlines and article text across every edition.</div>'
 
     form = (
-        f'<form method="get" action="/search" class="np-status" style="margin:16px 0">'
+        f'<form method="get" action="/classic/search" class="np-status" style="margin:16px 0">'
         f'<input type="text" name="q" value="{_h(query)}" placeholder="Search articles&hellip;" '
         'style="font-family:inherit;padding:6px 10px;width:280px;max-width:70vw">'
         '<button type="submit" style="font-family:inherit;padding:6px 14px;margin-left:8px">Search</button>'
@@ -880,7 +924,7 @@ async def search_page(q: str = ""):
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/services")
+@app.get("/classic/services")
 async def services_index():
     events = load_redacted(EVENT_LEDGER_FILE) or []
     counts = Counter(str(e["service"]) for e in events if e.get("service"))
@@ -905,7 +949,7 @@ async def services_index():
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/service/{name}")
+@app.get("/classic/service/{name}")
 async def service_timeline(name: str):
     events = load_redacted(EVENT_LEDGER_FILE) or []
     matches = [e for e in events if str(e.get("service")) == name]
@@ -925,7 +969,7 @@ async def service_timeline(name: str):
                     media_type="text/html; charset=utf-8")
 
 
-@app.get("/trends")
+@app.get("/classic/trends")
 async def trends():
     periodic = load_redacted(PERIODIC_FILE) or {}
     intelligence = load_redacted(TREND_INTELLIGENCE_FILE) or {}
@@ -966,3 +1010,24 @@ async def favicon_ico():
 @app.get("/health")
 async def health():
     return JSONResponse({"status": "ok", "ts": datetime.now(timezone.utc).isoformat()})
+
+
+# --- Root SPA mount -------------------------------------------------------
+# Registered last so every API, classic page, asset mount, favicon and health
+# route above wins; the catch-all only serves browser routes of the client.
+
+_SPA_RESERVED_TOP_LEVEL = {"api", "classic", "assets", "reader"}
+
+
+@app.get("/", include_in_schema=False)
+async def reader_index():
+    """Serve the Solid client shell at the site root."""
+    return _reader_shell()
+
+
+@app.get("/{path:path}", include_in_schema=False)
+async def reader_client_route(path: str):
+    """Serve the shell for client routes, but never mask API/classic 404s."""
+    if path.split("/", 1)[0] in _SPA_RESERVED_TOP_LEVEL:
+        return Response(content="Not Found", status_code=404, media_type="text/plain")
+    return _reader_shell()

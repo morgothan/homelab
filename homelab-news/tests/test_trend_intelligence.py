@@ -176,7 +176,7 @@ class TrendIntelligenceTests(unittest.TestCase):
         self.assertNotIn("<img", html)
         self.assertIn("Stable &lt;script&gt;", html)
         self.assertIn("Storage &amp; backups", html)
-        self.assertIn('href="/archive/2026-08-20"', html)
+        self.assertIn('href="/classic/archive/2026-08-20"', html)
 
 
 if __name__ == "__main__":

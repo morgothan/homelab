@@ -1,3 +1,13 @@
+FROM node:24-alpine AS reader-build
+WORKDIR /reader
+COPY reader/package.json reader/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY reader/ ./
+# Mount path baked into the client's asset URLs; the client is served at "/".
+ARG READER_BASE=/
+ENV VITE_BASE=$READER_BASE
+RUN npm run build
+
 FROM python:3.13-slim
 
 RUN apt-get update \
@@ -14,6 +24,7 @@ RUN python -c 'import tiktoken; tiktoken.get_encoding("cl100k_base"); tiktoken.g
     && chmod -R a+rX /opt/tiktoken-cache
 COPY *.py supervisord.conf entrypoint.sh ./
 COPY homelab_news ./homelab_news
+COPY --from=reader-build /reader/dist/client /reader-static
 RUN chmod 0755 /app/entrypoint.sh
 ENV DOCKER_AUTH_FILE=/home/appuser/.docker/config.json
 # The /data bind-mount must be chowned to uid 1001 on the host before first run:

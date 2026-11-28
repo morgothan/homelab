@@ -1,4 +1,8 @@
-# Homelab News
+# The Sketchy As Fuckistan Times
+
+A self-hosted operations digest that presents homelab activity as a newspaper. It gathers container state, logs, metrics, backup status, security events, media activity, and software updates, then uses an OpenAI-compatible local LLM endpoint to generate concise articles and trend reports.
+
+The web front end is a Solid 2.0 client-only reader served by FastAPI at `/`. The server-rendered newspaper pages remain available under `/classic` as a fallback, and the JSON reader APIs live under `/api/reader`. The workers and their schedules are unchanged.
 
 ## Feature configuration
 
@@ -23,25 +27,53 @@ with completeness metadata, newsroom policy deterministically selects and covers
 important events, and top-level worker modules remain stable compatibility entry
 points during the refactor.
 
-A self-hosted operations digest that presents homelab activity as a newspaper. It gathers container state, logs, metrics, backup status, security events, media activity, and software updates, then uses an OpenAI-compatible local LLM endpoint to generate concise articles and trend reports.
-
-The web server reads previously generated JSON files and does not depend on the LLM being available. If generation fails, the last successful edition remains visible and its timestamp is marked as potentially stale.
-
 ## Pages
 
-| Page | What it shows | Default refresh |
-|------|---------------|-----------------|
-| **Front Page** | Current-day edition built from midnight to now | Generated hourly |
-| **Current Events** | Rolling operational report and detailed source cards | Generated every 15 minutes |
-| **Wire Reports** | Container-image and application update intelligence with LLM summaries | Generated hourly |
-| **Police Blotter** | Active edge and CrowdSec decisions with optional geo, ASN, and abuse intelligence | Live API-backed view |
-| **Arts & Entertainment** | One consolidated **New Library Additions** story from Seerr availability events, plus optional media-library scan results | Hourly snapshot |
-| **Archive** | One snapshot per day, grouped by month | Daily |
-| **Trends** | Hindsight-reflected operational intelligence plus weekly, monthly, and yearly reports | Reflected every 6 hours; reports scheduled |
-| **Services** (`/services`) | Every service in the 90-day event ledger with its event count; links into per-service timelines | Live from the event ledger |
-| **Service timeline** (`/service/{name}`) | One service's chronological events from the 90-day ledger | Live from the event ledger |
-| **Search** (`/search`) | Full-text search over article headlines/blurbs across today, Current Events, and the archive | Live query |
-| **Investigations** (`/investigations`) | Durable Investigation Desk reports, merged idempotently across editions | Persisted per investigation |
+The Solid reader owns the root routes; each page is a client route that fetches its data from `/api/reader`.
+
+| Page | Route | What it shows | Default refresh |
+|------|-------|---------------|-----------------|
+| **Front Page** | `/` | Current-day edition built from midnight to now | Generated hourly |
+| **Current Events** | `/current` | Rolling operational report and detailed source cards | Generated every 15 minutes |
+| **Wire Reports** | `/wire` | Container-image and application update intelligence with LLM summaries | Generated hourly |
+| **Police Blotter** | `/blotter` | Active edge and CrowdSec decisions with optional geo, ASN, and abuse intelligence | Live API-backed view |
+| **Arts & Entertainment** | `/entertainment` | One consolidated **New Library Additions** story from Seerr availability events, plus optional media-library scan results | Hourly snapshot |
+| **Archive** | `/archive` | One snapshot per day, grouped by month | Daily |
+| **Archive edition** | `/archive/{date}` | A single archived edition reconstructed from the feed index | Daily |
+| **Trends** | `/trends` | Hindsight-reflected operational intelligence plus weekly, monthly, and yearly reports | Reflected every 6 hours; reports scheduled |
+| **Services** | `/services` | Every service in the 90-day event ledger with its event count; links into per-service timelines | Live from the event ledger |
+| **Service timeline** | `/service/{name}` | One service's chronological events from the 90-day ledger | Live from the event ledger |
+| **Search** | `/search` | Full-text search over article headlines/blurbs across today, Current Events, and the archive | Live query |
+| **Investigations** | `/investigations` | Durable Investigation Desk reports, grouped by recurring condition | Persisted per investigation |
+| **Investigation report** | `/investigations/{id}` | One Investigation Desk report | Persisted per investigation |
+
+Any other top-level path returns the client shell; `/api/*`, `/classic/*`, and `/assets/*` are reserved for their own handlers, and `/reader/*` is reserved for redirects to root paths.
+
+### Classic fallback
+
+The server-rendered newspaper is still served under `/classic` for comparison and rollback: `/classic` (front page), `/classic/current`, `/classic/wire`, `/classic/blotter`, `/classic/entertainment`, `/classic/archive`, `/classic/archive/{date}`, `/classic/investigations`, `/classic/trends`, `/classic/search`, `/classic/services`, and `/classic/service/{name}`. Old links redirect: `/detailed` and `/classic/detailed` to `/classic/current` (301), and the retired `/reader/*` mount to the matching root path (308).
+
+### Reader APIs
+
+| Endpoint | Returns | Notes |
+|----------|---------|-------|
+| `GET /api/reader/meta` | Publication name and ordered section list | Cached 5 minutes |
+| `GET /api/reader/feed?before=YYYY-MM-DD&limit=N` | Published editions, newest first, with a `next_before` cursor | Default 8, max 30; reads the feed index plus `today.json` for the live edition |
+| `GET /api/reader/archive` | Editions grouped by month with headlines and article counts | Reads only the feed index; cached 5 minutes |
+| `GET /api/reader/archive/{date}` | One projected edition | Reads only the feed index; cached 1 hour; 404 when unknown |
+| `GET /api/reader/search?q=…&limit=N` | Matches from today, Current Events, and the archive | Default 25, max 50 |
+| `GET /api/reader/current` | Current Events edition plus refresh cadence | Serves the rolling edition |
+| `GET /api/reader/wire` | Wire bulletin with source and image-update rows | Reads the redacted intel/update snapshots |
+| `GET /api/reader/blotter?offset=0&limit=N` | Edge bans, paged CrowdSec bans, probes, IP intel, and ASN suggestions | Shares the classic 60-second blotter cache; limit max 100 |
+| `GET /api/reader/entertainment` | Seven-day media additions and the library scan snapshot | Cached 5 minutes |
+| `GET /api/reader/trends` | Trend intelligence and periodic reports | Cached 5 minutes |
+| `GET /api/reader/services` | Known services ordered by event count | Cached 5 minutes |
+| `GET /api/reader/service/{name}?offset=0&limit=N` | Paged events for one service | Default 100, max 500; 404 when unknown |
+| `GET /api/reader/investigations?offset=0&limit=N` | Investigation groups with bounded leader summaries | Default 20, max 50; cached 5 minutes |
+| `GET /api/reader/investigations/group/{id}?offset=0&limit=N` | Paged full reports for one group | Default 50, max 100 |
+| `GET /api/reader/investigations/{report_id}` | One archived report | Cached 5 minutes |
+
+Archive endpoints read only the feed index, and feed endpoints never read the raw per-day archive files: the daily worker projects each archived edition into `reader_feed.json`, so browsing history costs one small index read rather than parsing a 20 MB investigation archive. The feed additionally projects the live `today.json` edition, replacing any archived copy of that date.
 
 Operational editions also run an automatic Investigation Desk. A low-cost LLM
 triage pass asks whether each substantive incident has a realistically established
@@ -55,13 +87,17 @@ commands or make infrastructure changes.
 
 Generated articles use newspaper-style sections such as **City Hall**, **Public Safety**, **Weather**, **City Archives**, **Arts & Entertainment**, and **Public Works**. The most important item can be promoted to a lead story.
 
+### Appearance
+
+The reader follows an NYT-inspired broadsheet layout: a blackletter **Chomsky** masthead (SIL Open Font License, bundled at `reader/src/assets/fonts/Chomsky.otf`), **Playfair Display** headlines from the `@fontsource/playfair-display` package (also OFL), and Georgia for body copy. The classic HTML masthead and document title use `config.SITE_NAME`; the Solid client's masthead and document title are the literal `The Sketchy As Fuckistan Times` in `reader/src/config.ts`, and `/api/reader/meta` reports `SITE_NAME`.
+
 ## Architecture
 
 A single container runs a FastAPI web server and background workers under Supervisor:
 
 | Program | Role | Schedule |
 |---------|------|----------|
-| `web` | Serves HTML and JSON-backed views | Continuous |
+| `web` | Serves the reader shell, `/assets`, `/api/reader`, health, webhooks, and the `/classic` pages | Continuous |
 | `today` | Builds the current-day front page | `UPDATE_INTERVAL` |
 | `rolling` | Builds the rolling Current Events report | `REFRESH_INTERVAL` |
 | `daily` | Copies the last successful edition into the archive | Daily at 00:01 local time |
@@ -69,7 +105,13 @@ A single container runs a FastAPI web server and background workers under Superv
 | `periodic` | Builds weekly, monthly, and yearly reports and recovers missed schedules after downtime | Scheduled at 00:01 local time |
 | `trends` | Reflects over Hindsight memories, verifies archive evidence, and caches trend intelligence | `TREND_REFRESH_INTERVAL` |
 
-The news workers collect and persist raw observations before calling the LLM. During generation, the existing articles and successful-generation timestamp remain in place. A successful response replaces the edition; a failed response preserves it with `generation_status: stale`.
+The news workers collect and persist raw observations before calling the LLM. During generation, the existing articles and successful-generation timestamp remain in place. A successful response replaces the edition; a failed response preserves it with `generation_status: stale`. The daily worker rebuilds `archive/index.json` and `reader_feed.json` from one archive scan, and startup backfills the feed when it is missing or older than the archive.
+
+### Reader client
+
+The Dockerfile is multi-stage. A `node:24-alpine` stage installs `homelab-news/reader`, runs the Vite/Solid build, and copies the client output (`dist/client`) to `/reader-static` in the final Python image. `READER_BASE` is baked into asset URLs at build time: the Dockerfile defaults to `/` for the live root mount, while `/reader/` previewed the app behind the retired mount. The final image contains no Node runtime. FastAPI serves the shell at `/` with `no-cache`, mounts `/assets` as year-long immutable files, and returns the shell for client routes while leaving API and classic 404s intact. The retired `/reader/*` mount redirects to root paths, so an unknown `/reader/` target ends at the shell after the redirect.
+
+The frontend needs Node 24: `solid-js` 2.0 requires a newer engine than the host's Node 20.19. See `DEVELOPMENT.md` for the container-based test and build commands. Generated `reader/dist` and `reader/node_modules` are both gitignored and dockerignored.
 
 ### Source organization
 
@@ -124,6 +166,7 @@ data/
   archive/
     index.json            # lightweight archive index
     YYYY-MM-DD.json       # one archived edition per day
+  reader_feed.json        # projected reader feed index (~1.2 MB for 285 editions), rebuilt with archive/index.json
 ```
 
 The daily and rolling workers normalize log errors, security bans, and pending
@@ -145,8 +188,9 @@ All configuration is supplied through environment variables. Values containing c
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SITE_NAME` | Publication name shown in the masthead | `Homelab News` |
+| `SITE_NAME` | Publication name used by the classic HTML masthead and document title, and reported by `/api/reader/meta`; the Solid client masthead is a literal in `reader/src/config.ts` | `The Sketchy As Fuckistan Times` |
 | `DATA_DIR` | Persistent state directory | `/data` |
+| `READER_STATIC_DIR` | Directory holding the built Solid reader (shell and hashed assets) | `/reader-static` |
 | `VLLM_URL` | Base URL of the OpenAI-compatible inference endpoint (served by vLLM or TensorFold) | Empty |
 | `VLLM_MODEL` | Model identifier sent to the inference endpoint | Empty |
 | `OLLAMA_TIMEOUT` | LLM request timeout in seconds; retained as a legacy variable name | `3600` |

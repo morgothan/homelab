@@ -23,6 +23,17 @@ purpose.
 - `correlations.py` owns the operational event ledger: normalization, retention,
   and same-service correlation.
 - `search.py` owns the archived-article full-text index (SQLite FTS5).
+- `reader.py` owns reader feed projections and the archive/feed index builders.
+  The daily worker and startup backfill call it; the web process reads
+  `reader_feed.json` for history and projects the live today/rolling documents
+  for the feed and Current Events endpoints.
+- `reader_api.py` owns the JSON endpoints that serve the feed index (meta, feed,
+  archive day, search). `reader_ops.py` owns the live operational endpoints
+  (current, wire, blotter, entertainment, trends, services, investigations).
+  Both mount under `/api/reader`.
+- `reader/` is the solid-js client. It is built separately by Vite, never imported
+  by Python, and its generated `dist` and `node_modules` stay out of git and the
+  Python image.
 - `lib.py` remains a compatibility facade for integrations, inference, security,
   and rendering while those areas are extracted incrementally. New foundational
   code must not be added to it.
@@ -52,15 +63,51 @@ python3 -m py_compile homelab-news/*.py homelab-news/tests/*.py
 git diff --check
 ```
 
-Run the complete suite in the application image so it uses production
-dependencies:
+Run the complete Python suite in the application image. The entry point expects
+production secrets, so override it with `--entrypoint python`, and mount the
+source tree over `/app` so the tests see the current code. `/reader-static` is
+copied into the image outside `/app`, so this mount does not hide the built
+reader:
 
 ```sh
-docker build -t homelab-news-test homelab-news
+docker build --build-arg READER_BASE=/ -t homelab-news-test homelab-news
 docker run --rm \
-  -v "$PWD/homelab-news/tests:/app/tests:ro" \
+  --entrypoint python \
+  -v "$PWD/homelab-news:/app:ro" \
   homelab-news-test \
-  python -m unittest discover -s /app/tests -p 'test_*.py' -v
+  -m unittest discover -s /app/tests -p 'test_*.py' -v
 ```
 
-Before deployment, also validate the Compose model with `./dc.sh config --quiet`.
+Run the frontend suite and type check in Node 24. Host Node 20.19 is below
+`solid-js` 2.0's engine floor, and the mount must stay writable for `dist`:
+
+```sh
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/homelab-news/reader:/app" -w /app node:24-alpine \
+  npm ci --no-audit --no-fund
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/homelab-news/reader:/app" -w /app node:24-alpine \
+  sh -c 'npm test -- --run && npx tsc --noEmit'
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/homelab-news/reader:/app" -w /app node:24-alpine \
+  npm run build
+```
+
+Generated `homelab-news/reader/dist` and `homelab-news/reader/node_modules` are
+gitignored and dockerignored; the image's Node stage builds them from
+`package-lock.json` every time.
+
+Before deployment, build the final image and check the served shell and routes:
+
+```sh
+docker build --build-arg READER_BASE=/ -t homelab-news-test homelab-news
+docker run --rm --name lab-monitor-test -p 8080:8080 \
+  -v "$PWD/homelab-news:/app:ro" \
+  -v /path/to/data:/data \
+  --entrypoint uvicorn homelab-news-test web:app --host 0.0.0.0 --port 8080
+```
+
+Check `/` returns the shell, `/assets/{hashed asset}` is cacheable, `/api/reader/meta`
+and `/api/reader/feed?limit=2` respond, `/classic` renders, and `/api/nope` and
+`/classic/nope` still return 404 rather than the shell. Also validate the Compose
+model with `./dc.sh config --quiet`.

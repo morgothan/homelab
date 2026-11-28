@@ -1,0 +1,289 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import config
+import reader
+from articles import SECTION_ORDER
+
+SEERR = "seerr-library-additions"
+
+
+def _article(headline, section, blurb="", **extra):
+    article = {"headline": headline, "blurb": blurb, "section": section}
+    article.update(extra)
+    return article
+
+
+def _articles_in(edition, name):
+    """Return the articles of the named section block, or an empty list."""
+    for group in edition["sections"]:
+        if group["name"] == name:
+            return group["articles"]
+    return []
+
+
+class ConfigTests(unittest.TestCase):
+    def test_reader_feed_file_lives_in_data_dir(self):
+        self.assertEqual(config.READER_FEED_FILE, os.path.join(config.DATA_DIR, "reader_feed.json"))
+
+
+class ProjectEditionTests(unittest.TestCase):
+    def test_lead_skips_media_additions(self):
+        record = {
+            "date": "2026-11-20",
+            "built_at": "2026-11-20T12:00:00+00:00",
+            "generation_status": "ok",
+            "newspaper": [
+                _article("3 New Library Additions", "Arts & Entertainment", source=SEERR),
+                _article("Council Meets", "City Hall"),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertEqual(edition["lead"]["headline"], "Council Meets")
+        self.assertEqual(_articles_in(edition, "City Hall"), [])
+
+    def test_all_media_edition_has_no_lead(self):
+        record = {
+            "date": "2026-11-20",
+            "newspaper": [
+                _article("2 New Library Additions", "Arts & Entertainment", source=SEERR),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertIsNone(edition["lead"])
+        self.assertEqual(
+            [article["headline"] for article in _articles_in(edition, "Arts & Entertainment")],
+            ["2 New Library Additions"],
+        )
+
+    def test_sections_follow_section_order(self):
+        record = {
+            "date": "2026-11-20",
+            "newspaper": [
+                _article("Lead Story", "Weather"),
+                _article("Second Story", "Public Works"),
+                _article("Third Story", "City Hall"),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertEqual(
+            [group["name"] for group in edition["sections"]], ["City Hall", "Public Works"]
+        )
+        self.assertEqual([set(group) for group in edition["sections"]], [{"name", "articles"}, {"name", "articles"}])
+
+    def test_unknown_and_empty_sections_fall_back_to_city_hall(self):
+        record = {
+            "date": "2026-11-20",
+            "newspaper": [
+                _article("Lead Story", "Weather"),
+                _article("Odd Story", "Sports"),
+                _article("Blank Story", ""),
+            ],
+        }
+        edition = reader.project_edition(record)
+        headlines = [article["headline"] for article in _articles_in(edition, "City Hall")]
+        self.assertEqual(headlines, ["Odd Story", "Blank Story"])
+
+    def test_empty_newspaper_has_no_lead_or_sections(self):
+        edition = reader.project_edition({"date": "2026-11-20", "newspaper": []})
+        self.assertIsNone(edition["lead"])
+        self.assertEqual(edition["sections"], [])
+
+    def test_media_additions_and_source_survive_projection(self):
+        record = {
+            "date": "2026-11-20",
+            "newspaper": [
+                _article("Lead Story", "Weather"),
+                _article(
+                    "2 New Library Additions",
+                    "Arts & Entertainment",
+                    source=SEERR,
+                    media_additions=["Alpha (2026)", "Beta (2025)"],
+                ),
+            ],
+        }
+        edition = reader.project_edition(record)
+        addition = _articles_in(edition, "Arts & Entertainment")[0]
+        self.assertEqual(addition["source"], SEERR)
+        self.assertEqual(addition["media_additions"], ["Alpha (2026)", "Beta (2025)"])
+
+    def test_investigations_keep_summary_fields_only(self):
+        record = {
+            "date": "2026-11-20",
+            "newspaper": [],
+            "investigations": [
+                {
+                    "id": "abc123",
+                    "headline": "Disk Full",
+                    "investigated_at": "2026-11-20T01:00:00+00:00",
+                    "confidence": "high",
+                    "status": "complete",
+                    "finding": "secret detail",
+                    "evidence": ["line"],
+                },
+                "not a report",
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertEqual(
+            edition["investigations"],
+            [
+                {
+                    "id": "abc123",
+                    "headline": "Disk Full",
+                    "investigated_at": "2026-11-20T01:00:00+00:00",
+                    "confidence": "high",
+                    "status": "complete",
+                }
+            ],
+        )
+
+    def test_metadata_fields_pass_through(self):
+        edition = reader.project_edition(
+            {
+                "date": "2026-11-20",
+                "built_at": "2026-11-20T12:00:00+00:00",
+                "generation_status": "stale",
+                "newspaper": [],
+            }
+        )
+        self.assertEqual(edition["date"], "2026-11-20")
+        self.assertEqual(edition["built_at"], "2026-11-20T12:00:00+00:00")
+        self.assertEqual(edition["generation_status"], "stale")
+
+
+class RebuildTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.archive_dir = os.path.join(self.temp.name, "archive")
+        os.makedirs(self.archive_dir)
+        self.index_path = os.path.join(self.archive_dir, "index.json")
+        self.feed_path = os.path.join(self.temp.name, "reader_feed.json")
+
+    def _write_day(self, date, newspaper, **extra):
+        record = {"date": date, "built_at": f"{date}T12:00:00+00:00", "newspaper": newspaper}
+        record.update(extra)
+        with open(os.path.join(self.archive_dir, f"{date}.json"), "w", encoding="utf-8") as handle:
+            json.dump(record, handle)
+        return record
+
+    def test_rebuild_writes_archive_index_and_feed(self):
+        self._write_day("2026-11-19", [_article("Older Story", "Weather")], docker_issues=[1, 2], loki_issues=[3])
+        self._write_day("2026-11-20", [_article("Newer Story", "City Hall")])
+        count = reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+
+        self.assertEqual(count, 2)
+        with open(self.index_path, encoding="utf-8") as handle:
+            index = json.load(handle)
+        self.assertEqual(
+            index,
+            [
+                {"date": "2026-11-20", "headline": "Newer Story", "n_issues": 0},
+                {"date": "2026-11-19", "headline": "Older Story", "n_issues": 3},
+            ],
+        )
+        with open(self.feed_path, encoding="utf-8") as handle:
+            feed = json.load(handle)
+        self.assertEqual([edition["date"] for edition in feed["editions"]], ["2026-11-20", "2026-11-19"])
+        self.assertEqual(feed["editions"][0]["lead"]["headline"], "Newer Story")
+        self.assertIsInstance(feed["editions"][0]["sections"], list)
+        self.assertIsInstance(datetime.fromisoformat(feed["generated_at"]), datetime)
+
+    def test_feed_excludes_operational_fields(self):
+        self._write_day(
+            "2026-11-20",
+            [_article("Newer Story", "City Hall")],
+            docker_issues=[{"message": "boom"}],
+            loki_issues=[{"message": "log"}],
+            docker_analysis={"summary": "x"},
+            loki_analysis={"summary": "y"},
+            bans=[{"ip": "192.0.2.1"}],
+        )
+        reader.rebuild_reader_feed(self.archive_dir, self.feed_path)
+        with open(self.feed_path, encoding="utf-8") as handle:
+            content = handle.read()
+        for field in ("docker_issues", "loki_issues", "docker_analysis", "loki_analysis", "bans"):
+            self.assertNotIn(field, content)
+        feed = json.loads(content)
+        self.assertEqual(set(feed["editions"][0]), {"date", "built_at", "generation_status", "lead", "sections", "investigations"})
+
+    def test_invalid_day_file_is_skipped(self):
+        self._write_day("2026-11-19", [_article("Older Story", "Weather")])
+        with open(os.path.join(self.archive_dir, "2026-11-20.json"), "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        count = reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+        self.assertEqual(count, 1)
+        with open(self.feed_path, encoding="utf-8") as handle:
+            feed = json.load(handle)
+        self.assertEqual([edition["date"] for edition in feed["editions"]], ["2026-11-19"])
+
+    def test_malformed_day_is_skipped_and_valid_day_survives(self):
+        self._write_day("2026-11-19", [_article("Older Story", "Weather")])
+        for date, record in (
+            ("2026-11-20", {"date": "2026-11-20", "docker_issues": 5}),
+            ("2026-11-21", {"date": "2026-11-21", "newspaper": 7}),
+        ):
+            with open(os.path.join(self.archive_dir, f"{date}.json"), "w", encoding="utf-8") as handle:
+                json.dump(record, handle)
+        count = reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+
+        self.assertEqual(count, 1)
+        with open(self.index_path, encoding="utf-8") as handle:
+            index = json.load(handle)
+        self.assertEqual(index, [{"date": "2026-11-19", "headline": "Older Story", "n_issues": 0}])
+        with open(self.feed_path, encoding="utf-8") as handle:
+            feed = json.load(handle)
+        self.assertEqual([edition["date"] for edition in feed["editions"]], ["2026-11-19"])
+
+    def test_rebuild_is_idempotent(self):
+        self._write_day("2026-11-20", [_article("Story", "Weather")])
+        reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+        with open(self.index_path, encoding="utf-8") as handle:
+            first_index = json.load(handle)
+        with open(self.feed_path, encoding="utf-8") as handle:
+            first_feed = json.load(handle)
+        reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+        with open(self.index_path, encoding="utf-8") as handle:
+            second_index = json.load(handle)
+        with open(self.feed_path, encoding="utf-8") as handle:
+            second_feed = json.load(handle)
+        self.assertEqual(first_index, second_index)
+        self.assertEqual(first_feed["editions"], second_feed["editions"])
+
+    def test_redaction_applies_to_written_feed(self):
+        self._write_day(
+            "2026-11-20",
+            [_article("Story", "Weather", blurb="token: abcdef123456")],
+        )
+        reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
+        with open(self.feed_path, encoding="utf-8") as handle:
+            content = handle.read()
+        self.assertNotIn("abcdef123456", content)
+        self.assertIn("[REDACTED]", content)
+
+    def test_rebuild_reader_feed_returns_count_without_archive_index(self):
+        self._write_day("2026-11-20", [_article("Story", "Weather")])
+        count = reader.rebuild_reader_feed(self.archive_dir, self.feed_path)
+        self.assertEqual(count, 1)
+        self.assertFalse(os.path.exists(self.index_path))
+
+    def test_missing_archive_dir_yields_empty_indexes(self):
+        count = reader.rebuild_archive_and_feed(
+            os.path.join(self.temp.name, "absent"), self.index_path, self.feed_path
+        )
+        self.assertEqual(count, 0)
+        with open(self.index_path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), [])
+        with open(self.feed_path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["editions"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
