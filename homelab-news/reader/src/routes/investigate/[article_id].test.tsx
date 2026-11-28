@@ -201,6 +201,41 @@ describe("InvestigatePage", () => {
     expect(container.querySelector(".investigation-report")).toBeNull();
   });
 
+  it("clears a previously shown story when a retry turns stale", async () => {
+    let posts = 0;
+    const fetch = vi.fn(async (_input: string, init?: RequestInit) => {
+      if (init?.method !== "POST") throw new Error("unexpected poll");
+      posts += 1;
+      if (posts === 1) {
+        return refusalResponse(429, {
+          status: "busy",
+          story: STORY,
+          reason: "The Investigation Desk is busy. Try again shortly.",
+        });
+      }
+      return refusalResponse(404, {
+        status: "stale",
+        reason: "This story is no longer in the current edition. Reload the front page and try again.",
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const container = mount(ARTICLE_ID, DATE);
+    await settle();
+
+    expect(container.querySelector(".page-title")!.textContent).toBe(STORY.headline);
+
+    (container.querySelector(".investigate-retry") as HTMLButtonElement).click();
+    await settle();
+
+    expect(posts).toBe(2);
+    expect(container.querySelector(".investigate-stale")).not.toBeNull();
+    expect(container.querySelector(".page-title")!.textContent).toBe(
+      "Story no longer in this edition.",
+    );
+    expect(container.textContent).not.toContain(STORY.headline);
+    expect(container.querySelector(".investigate-retry")).toBeNull();
+  });
+
   it("offers a retry after a failed start and renders the retried report", async () => {
     let posts = 0;
     const fetch = vi.fn(async (_input: string, init?: RequestInit) => {

@@ -73,7 +73,7 @@ The server-rendered newspaper is still served under `/classic` for comparison an
 | `GET /api/reader/investigations?offset=0&limit=N` | Investigation groups with bounded leader summaries | Default 20, max 50; cached 5 minutes |
 | `GET /api/reader/investigations/group/{id}?offset=0&limit=N` | Paged full reports for one group | Default 50, max 100 |
 | `GET /api/reader/investigations/{report_id}` | One archived report | Cached 5 minutes |
-| `POST /api/reader/investigations/start` | Start or join a story investigation (`{article_id, date}`) | 202 queued/running, 200 complete/ineligible, 429 busy; one active investigation at a time |
+| `POST /api/reader/investigations/start` | Start or join a story investigation (`{article_id, date}`) | 202 queued/running, 200 complete/ineligible, 404 stale when the id is gone from both the current editions and the snapshot store, 429 busy; one active investigation at a time |
 | `GET /api/reader/investigations/status/{article_id}?date=…` | Poll a story investigation | Registry, then cached archive, then missing |
 
 Archive endpoints read only the feed index, and feed endpoints never read the raw per-day archive files: the daily worker projects each archived edition into `reader_feed.json`, so browsing history costs one small index read rather than parsing a 20 MB investigation archive. The feed additionally projects the live `today.json` edition, replacing any archived copy of that date.
@@ -179,6 +179,7 @@ data/
     index.json            # lightweight archive index
     YYYY-MM-DD.json       # one archived edition per day
   reader_feed.json        # projected reader feed index (~1.3 MB for 286 editions; article/investigation ids), rebuilt with archive/index.json
+  article_snapshots.json  # bounded live story snapshots (cap 500) so retired article links can still open the Investigation Desk
 ```
 
 The daily and rolling workers normalize log errors, security bans, and pending

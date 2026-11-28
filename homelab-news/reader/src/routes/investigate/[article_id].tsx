@@ -119,6 +119,7 @@ export function InvestigatePage(props: { articleId: string; date: string }) {
           setPhase("ineligible");
           break;
         case "stale":
+          setStory(null);
           setReason(payload.reason ?? null);
           setPhase("stale");
           break;
