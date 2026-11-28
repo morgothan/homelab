@@ -30,7 +30,6 @@ app.include_router(reader_on_demand_router)
 
 # The Solid reader client is built into /reader-static (outside /app, so a
 # source-mounted test run does not hide the build) and served from the root.
-# The retired /classic pages redirect to their reader equivalents.
 READER_STATIC_DIR = os.getenv("READER_STATIC_DIR", "/reader-static")
 _READER_INDEX = os.path.join(READER_STATIC_DIR, "index.html")
 
@@ -100,6 +99,7 @@ async def reader_legacy_path(request: Request, path: str):
     return _onsite_redirect(path, request)
 
 
+# The retired /classic pages redirect to their reader equivalents.
 @app.get("/classic", include_in_schema=False)
 async def classic_root(request: Request):
     return _onsite_redirect("", request)
@@ -177,6 +177,7 @@ async def health():
 # route above wins; the catch-all only serves browser routes of the client.
 
 
+# "classic" is defense-in-depth: the redirect routes above already handle it.
 _SPA_RESERVED_TOP_LEVEL = {"api", "classic", "assets", "reader"}
 
 
@@ -188,7 +189,7 @@ async def reader_index():
 
 @app.get("/{path:path}", include_in_schema=False)
 async def reader_client_route(path: str):
-    """Serve the shell for client routes, but never mask API/classic 404s."""
+    """Serve the shell for client routes, but never mask unknown API/asset/reader 404s."""
     if path.split("/", 1)[0] in _SPA_RESERVED_TOP_LEVEL:
         return Response(content="Not Found", status_code=404, media_type="text/plain")
     return _reader_shell()

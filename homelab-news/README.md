@@ -40,6 +40,7 @@ The Solid reader owns the root routes; each page is a client route that fetches 
 | **Arts & Entertainment** | `/entertainment` | One consolidated **New Library Additions** story from Seerr availability events, plus optional media-library scan results | Hourly snapshot |
 | **Archive** | `/archive` | One snapshot per day, grouped by month | Daily |
 | **Archive edition** | `/archive/{date}` | A single archived edition reconstructed from the feed index | Daily |
+| **Archive report** | `/archive/{date}/report` | That day's operational report: Docker/Loki issues with AI analysis, and the day's bans with CrowdSec rows paged | Daily |
 | **Trends** | `/trends` | Hindsight-reflected operational intelligence plus weekly, monthly, and yearly reports | Reflected every 6 hours; reports scheduled |
 | **Services** | `/services` | Every service in the 90-day event ledger with its event count; links into per-service timelines | Live from the event ledger |
 | **Service timeline** | `/service/{name}` | One service's chronological events from the 90-day ledger | Live from the event ledger |
@@ -48,7 +49,7 @@ The Solid reader owns the root routes; each page is a client route that fetches 
 | **Investigation report** | `/investigations/{id}` | One Investigation Desk report | Persisted per investigation |
 | **Story investigation** | `/investigate/{article_id}?date=…` | Starts or joins a reader-requested, read-only investigation for one story; polls status and renders the report | On demand; cached per article |
 
-Any other top-level path returns the client shell; `/api/*`, `/classic/*`, and `/assets/*` are reserved for their own handlers, and `/reader/*` and `/classic/*` are reserved for redirects to root paths.
+Any other top-level path returns the client shell; `/api/*` and `/assets/*` are reserved for their own handlers, and `/reader/*` and `/classic/*` redirect to root paths.
 
 ### Retired paths
 
@@ -62,6 +63,7 @@ The server-rendered `/classic/*` pages are retired: every `/classic/{path}` redi
 | `GET /api/reader/feed?before=YYYY-MM-DD&limit=N` | Published editions, newest first, with a `next_before` cursor | Default 8, max 30; reads the feed index plus `today.json` for the live edition |
 | `GET /api/reader/archive` | Editions grouped by month with headlines and article counts | Reads only the feed index; cached 5 minutes |
 | `GET /api/reader/archive/{date}` | One projected edition | Reads only the feed index; cached 1 hour; 404 when unknown |
+| `GET /api/reader/archive/{date}/report?offset=0&limit=50` | Docker and Loki issues with analysis, and the day's bans split into `cf` and `cs` | Only CrowdSec rows are paged (limit 1–100); 400 for a bad date, 404 for a missing day; cached 1 hour (`Cache-Control: max-age=3600`) |
 | `GET /api/reader/search?q=…&limit=N` | Matches from today, Current Events, and the archive | Default 25, max 50 |
 | `GET /api/reader/current` | Current Events edition plus refresh cadence | Serves the rolling edition |
 | `GET /api/reader/wire` | Wire bulletin with source and image-update rows | Reads the redacted intel/update snapshots |
@@ -174,7 +176,7 @@ data/
   recent_media.json       # hourly seven-day media list and resolved Jellyfin links
   search_index.db         # SQLite FTS5 index of archived article text, rebuilt when stale
   investigations.json    # cached automatic read-only incident investigations
-  investigations_archive.json # durable Investigation Desk report log (idempotent, retained to Hindsight)
+  investigations_archive.json # Investigation Desk report log (idempotent; pruned to INVESTIGATION_RETENTION_DAYS, Hindsight keeps retained copies)
   archive/
     index.json            # lightweight archive index
     YYYY-MM-DD.json       # one archived edition per day
@@ -208,6 +210,7 @@ All configuration is supplied through environment variables. Values containing c
 | `VLLM_MODEL` | Model identifier sent to the inference endpoint | Empty |
 | `OLLAMA_TIMEOUT` | LLM request timeout in seconds; retained as a legacy variable name | `3600` |
 | `INCIDENT_REINVESTIGATE_HOURS` | Window in which an already-analyzed recurring log condition is reused instead of investigated again | `168` |
+| `INVESTIGATION_RETENTION_DAYS` | Investigation archive reports older than this many days are pruned on the next persist; Hindsight keeps retained copies. An `INCIDENT_REINVESTIGATE_HOURS` window longer than this is effectively capped by pruning | `60` |
 | `REFRESH_INTERVAL` | Rolling-report interval in seconds | `900` |
 | `UPDATE_INTERVAL` | Front-page and update-check interval in seconds | `3600` |
 | `ROLLING_HOURS` | Lookback window for Current Events | `1` |

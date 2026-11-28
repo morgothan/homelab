@@ -6,7 +6,6 @@ configuration behavior.
 """
 
 import os
-from dataclasses import dataclass
 
 from homelab_news.configuration import APP_SETTINGS
 
@@ -19,20 +18,6 @@ def _integer(name: str, default: int) -> int:
 def _list(name: str, default: str = "") -> list[str]:
     """Return comma-separated environment variable NAME as trimmed non-empty entries."""
     return [part.strip() for part in os.getenv(name, default).split(",") if part.strip()]
-
-
-@dataclass(frozen=True)
-class RuntimeSettings:
-    """Scheduling and inference settings shared by newsroom workers."""
-
-    refresh_interval: int
-    update_interval: int
-    log_hours: int
-    rolling_hours: int
-    site_name: str
-    vllm_url: str
-    vllm_model: str
-    llm_timeout: int
 
 
 LOCAL = os.getenv("LOCAL", "")
@@ -142,18 +127,6 @@ CROWDSEC_LAPI_URL = os.getenv("CROWDSEC_LAPI_URL", "http://crowdsec:8080")
 CROWDSEC_LAPI_KEY = os.getenv("CROWDSEC_LAPI_KEY", "")
 TRAEFIK_ACCESS_LOG = os.getenv("TRAEFIK_ACCESS_LOG", "/traefik/access.log")
 CF_FAIL2BAN_STATE = os.getenv("CF_FAIL2BAN_STATE", "/traefik/monitor/fail2ban-state.json")
-
-RUNTIME_SETTINGS = RuntimeSettings(
-    refresh_interval=REFRESH_INTERVAL,
-    update_interval=UPDATE_INTERVAL,
-    log_hours=LOG_HOURS,
-    rolling_hours=ROLLING_HOURS,
-    site_name=SITE_NAME,
-    vllm_url=VLLM_URL,
-    vllm_model=VLLM_MODEL,
-    llm_timeout=OLLAMA_TIMEOUT,
-)
-
 
 def parse_remote_hosts(raw: str | None = None) -> list[tuple[str, str]]:
     """Parse configured Docker endpoints into stable display labels and URLs."""

@@ -217,6 +217,11 @@ def _report_issues(records) -> list[dict]:
         if isinstance(record, dict):
             issue = {field: record.get(field) for field in _ISSUE_FIELDS}
             issue["message"] = clean(record.get("message"), REPORT_MESSAGE_MAX)
+            try:
+                issue["count"] = int(issue.get("count") or 1)
+            except (TypeError, ValueError):
+                issue["count"] = 1
+            issue["level"] = text(issue.get("level"))
             issues.append(issue)
     return issues
 
@@ -234,7 +239,8 @@ def archive_report(date: str, offset: int = 0, limit: int = 50):
         raise HTTPException(status_code=404, detail="report not found")
     offset = offset_value(offset)
     limit = clamp(limit, 1, 100)
-    bans = [ban for ban in record.get("bans") or [] if isinstance(ban, dict)]
+    raw_bans = record.get("bans")
+    bans = [ban for ban in raw_bans if isinstance(ban, dict)] if isinstance(raw_bans, list) else []
     cf = [ban for ban in bans if ban.get("source") != "crowdsec"]
     cs = [ban for ban in bans if ban.get("source") == "crowdsec"]
     return JSONResponse({

@@ -268,7 +268,7 @@ async def blotter(offset: int = 0, limit: int = 50):
             "cs_total": len(cs_bans),
             "probes": [_probe_view(probe) for probe in probes],
             "intel": intel,
-            "asn_blocks": check_asn_blocks(),
+            "asn_blocks": await asyncio.to_thread(check_asn_blocks),
             "asn_suggestions": _suggest_asn_blocks(bans),
         },
         headers=cache_headers(None),

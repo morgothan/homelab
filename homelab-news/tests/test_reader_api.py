@@ -567,6 +567,24 @@ class ArchiveReportTests(ReaderApiTestCase):
         self.assertEqual(len(last["bans"]["cs"]), 20)
         self.assertFalse(last["bans"]["has_more"])
 
+    def test_archive_report_tolerates_malformed_record(self):
+        _write_json(os.path.join(self.archive_dir, "2026-11-27.json"), {
+            "date": "2026-11-27",
+            "docker_issues": [{"source": "s", "message": "m"}],
+            "bans": 5,
+        })
+
+        response = self.client.get("/api/reader/archive/2026-11-27/report")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        issue = body["docker"]["issues"][0]
+        self.assertEqual(issue["count"], 1)
+        self.assertEqual(issue["level"], "")
+        self.assertEqual(body["bans"]["cf"], [])
+        self.assertEqual(body["bans"]["cs"], [])
+        self.assertEqual(body["bans"]["cs_total"], 0)
+
     def test_archive_report_404_and_400(self):
         self.assertEqual(
             self.client.get("/api/reader/archive/2026-11-26/report").status_code, 404)

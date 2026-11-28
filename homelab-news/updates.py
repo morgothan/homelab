@@ -828,6 +828,13 @@ async def run_homelab_checks() -> dict:
             sources[key] = result
         else:
             log.error("homelab check %s raised: %s", key, result)
+            sources[key] = {
+                "label": key,
+                "status": "error",
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "error": str(result)[:100] or type(result).__name__,
+                "updates": [],
+            }
     return sources
 
 

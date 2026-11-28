@@ -173,11 +173,13 @@ class RunHomelabChecksTests(unittest.IsolatedAsyncioTestCase):
         hosts = [c.args[1] for c in mocks["check_spark_apt"].await_args_list]
         self.assertEqual(hosts, ["DGX Spark", "DGX Spark 2"])
 
-    async def test_raising_check_is_dropped_and_logged_not_fatal(self):
+    async def test_raising_check_surfaces_as_error_source_and_is_logged(self):
         boom = AsyncMock(side_effect=RuntimeError("boom"))
         with self.assertLogs(updates.log, level="ERROR") as logs:
             _, sources = await self.run_checks({"check_jellyfin_update": boom})
-        self.assertNotIn("jellyfin", sources)
+        self.assertEqual(sources["jellyfin"]["status"], "error")
+        self.assertTrue(sources["jellyfin"]["error"])
+        self.assertEqual(sources["jellyfin"]["updates"], [])
         self.assertIn("proxmox", sources)
         self.assertIn("traefik_plugins", sources)
         self.assertTrue(any("jellyfin" in m for m in logs.output))
