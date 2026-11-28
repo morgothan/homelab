@@ -4,7 +4,7 @@ import os
 import re
 
 _CREDENTIAL = re.compile(
-    r'''(?i)(\b(?:password|passwd|secret|access[_-]?token|refresh[_-]?token|token|api[_-]?key)\b["']?\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)'''
+    r'''(?i)(\b(?:password|passwd|secret|authorization|access[_-]?token|refresh[_-]?token|token|api[_-]?key)\b["']?\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)'''
 )
 _AUTH = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
 _USERINFO = re.compile(r"(?i)(https?://)[^\s/@]+:[^\s/@]+@")
@@ -45,6 +45,16 @@ def redact_text(text: str) -> str:
     text = _AUTH.sub(lambda m: f"{m[1]} [REDACTED]", text)
     text = _USERINFO.sub(r"\1[REDACTED]@", text)
     return _CREDENTIAL.sub(lambda m: m[1] + '"[REDACTED]"', text)
+
+
+_SPACED_CREDENTIAL = re.compile(
+    r"(?i)\b(authorization|bearer|password|passwd|secret|token|api[_-]?key)\b\s+[^\s,;]+"
+)
+
+
+def redact_spaced_credentials(text: str) -> str:
+    """Redact whitespace-separated `key value` secrets. Aggressive: evidence text only, not global redaction."""
+    return _SPACED_CREDENTIAL.sub(lambda m: f"{m[1]}=[REDACTED]", text)
 
 
 def redact_data(value):

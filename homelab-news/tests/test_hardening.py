@@ -21,6 +21,9 @@ import webhooks
 
 
 class RedactionTests(unittest.TestCase):
+    def test_spaced_form_stays_out_of_global_redaction(self):
+        self.assertEqual(privacy.redact_text("password authentication failed"), "password authentication failed")
+
     """LLM message redaction before dispatch (headroom compression was retired)."""
 
     def test_redacts_credentials_inside_message_content(self):

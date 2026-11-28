@@ -12,7 +12,7 @@ from typing import Any
 
 import config
 from storage import load_json, save_json
-from privacy import redact_data, sanitize_for_llm
+from privacy import redact_data, redact_spaced_credentials, sanitize_for_llm
 from reader_common import clean, load_redacted, text
 
 log = logging.getLogger(__name__)
@@ -246,7 +246,7 @@ def find_investigation_by_incident_key(key: str) -> dict | None:
 
 def _evidence_text(value: object, limit: int) -> str:
     """Bound log-derived text and redact common credentials and injected directives."""
-    return sanitize_for_llm(clean(value, limit), max_len=limit)
+    return sanitize_for_llm(redact_spaced_credentials(clean(value, limit)), max_len=limit)
 
 
 def article_fingerprint(article: dict[str, Any]) -> str:

@@ -83,7 +83,10 @@ def text(value) -> str:
 
 
 def clean(value, limit: int) -> str:
-    """Return bounded single-line reader-facing text."""
+    """Return bounded single-line reader-facing text.
+
+    None, False and empty containers become ""; numeric 0 stays "0".
+    """
     if value is False or (not value and not isinstance(value, (int, float))):
         return ""
     return " ".join(text(value).split())[:limit]

@@ -88,6 +88,18 @@ class EvidenceTextTests(unittest.TestCase):
         self.assertNotIn("hunter2-fake", investigations._evidence_text("token=hunter2-fake", 300))
 
 
+class EvidenceCredentialTests(unittest.TestCase):
+    def test_spaced_and_authorization_forms_redacted(self):
+        for line, secret in [
+            ("password hunter2-fake", "hunter2-fake"), ("passwd foofake", "foofake"),
+            ("token abc123fake", "abc123fake"), ("api_key abc123fake", "abc123fake"),
+            ("apikey abc123fake", "abc123fake"), ("Authorization: abc123fake", "abc123fake"),
+            ("authorization=xyzfake", "xyzfake"),
+        ]:
+            with self.subTest(line=line):
+                self.assertNotIn(secret, investigations._evidence_text(line, 300))
+
+
 class ArticleFingerprintTests(unittest.TestCase):
     def test_fingerprint_is_stable_and_ignores_section(self):
         article = {"headline": "Resolver Agent Failed", "blurb": "Six queries failed.",
