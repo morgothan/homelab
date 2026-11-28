@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
@@ -116,6 +117,27 @@ class OnDemandTestCase(unittest.TestCase):
             time.sleep(0.02)
         return response
 
+    def _concurrent_starts(self, payloads, timeout=3.0):
+        """POST PAYLOADS concurrently on one event loop, then wait for the jobs."""
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=_app())
+            async with httpx.AsyncClient(transport=transport,
+                                         base_url="http://testserver") as client:
+                responses = await asyncio.gather(*[
+                    client.post("/api/reader/investigations/start", json=payload)
+                    for payload in payloads
+                ])
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    if not any(job.get("status") in ("queued", "running")
+                               for job in self.jobs.values()):
+                        break
+                    await asyncio.sleep(0.02)
+            return responses
+
+        return asyncio.run(scenario())
+
 
 class StartTests(OnDemandTestCase):
     def test_eligible_story_schedules_one_investigation_and_reports_completion(self):
@@ -156,6 +178,50 @@ class StartTests(OnDemandTestCase):
                 self.assertIn(second.json()["status"], ("queued", "running"))
                 self.assertEqual(self._poll(client).json()["status"], "complete")
                 investigate.assert_awaited_once()
+
+    def test_simultaneous_starts_for_one_key_schedule_one_investigation(self):
+        self._write_live()
+        payload = {"article_id": _article_id(), "date": DATE}
+
+        async def slow_investigation(**_kwargs):
+            await asyncio.sleep(0.1)
+            return REPORT
+
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(side_effect=slow_investigation)) as investigate:
+            responses = self._concurrent_starts([payload, payload])
+
+        self.assertEqual([response.status_code for response in responses], [202, 202])
+        self.assertEqual(list(self.jobs), [f"{DATE}:{_article_id()}"])
+        self.assertEqual(investigate.await_count, 1)
+        self.assertEqual(self.jobs[f"{DATE}:{_article_id()}"]["status"], "complete")
+
+    def test_simultaneous_burst_respects_the_active_cap(self):
+        articles = [{"headline": f"Resolver Agent Crash {index}",
+                     "blurb": "Six queries failed this morning.",
+                     "section": "Public Works"} for index in range(5)]
+        _write_json(self.today_path, {
+            "built_at": f"{DATE}T12:00:00+00:00",
+            "newspaper": articles,
+            "docker_issues": [],
+            "loki_issues": [ISSUE],
+            "correlations": [],
+        })
+        payloads = [{"article_id": investigations.article_fingerprint(article),
+                     "date": DATE} for article in articles]
+
+        async def slow_investigation(**_kwargs):
+            await asyncio.sleep(0.1)
+            return REPORT
+
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(side_effect=slow_investigation)) as investigate:
+            responses = self._concurrent_starts(payloads)
+
+        codes = sorted(response.status_code for response in responses)
+        self.assertEqual(codes, [202, 202, 202, 202, 429])
+        self.assertEqual(len(self.jobs), reader_on_demand.MAX_ACTIVE)
+        self.assertEqual(investigate.await_count, reader_on_demand.MAX_ACTIVE)
 
     def test_ineligible_story_returns_reason_without_scheduling(self):
         self._write_live(article={"headline": "Tdarr Update Available",
@@ -231,6 +297,7 @@ class StartTests(OnDemandTestCase):
 
         for payload in (
             {"article_id": "ABC", "date": DATE},
+            {"article_id": _article_id() + "\n", "date": DATE},
             {"article_id": "f" * 20, "date": "2026-13-40"},
             {"article_id": _article_id()},
             {"date": DATE},
@@ -306,6 +373,19 @@ class StartTests(OnDemandTestCase):
         # 04:00 UTC on the 27th is still the 26th in Eastern time.
         self.assertEqual([event["event_id"] for event in events], ["b"])
 
+    def test_utc_boundary_events_follow_the_eastern_day(self):
+        _write_json(self.events_path, [
+            {"event_id": "date-only", "observed_at": DATE},
+            {"event_id": "late-utc", "observed_at": f"{DATE}T02:00:00+00:00"},
+        ])
+
+        self.assertEqual([event["event_id"]
+                          for event in reader_on_demand._events_for(DATE)],
+                         ["date-only"])
+        self.assertEqual([event["event_id"]
+                          for event in reader_on_demand._events_for("2026-11-26")],
+                         ["late-utc"])
+
 
 class StatusTests(OnDemandTestCase):
     def test_missing_status_when_no_job_or_archive_report(self):
@@ -357,6 +437,8 @@ class StatusTests(OnDemandTestCase):
                                     params={"date": "today"}).status_code, 400)
         self.assertEqual(client.get(f"/api/reader/investigations/status/{_article_id()}"
                                     ).status_code, 400)
+        self.assertEqual(client.get(f"/api/reader/investigations/status/{_article_id()}%0A",
+                                    params={"date": DATE}).status_code, 400)
 
 
 class RouterTests(unittest.TestCase):

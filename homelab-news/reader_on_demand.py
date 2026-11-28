@@ -124,8 +124,10 @@ def _events_for(date: str) -> list[dict]:
         if not isinstance(event, dict):
             continue
         observed = _text(event.get("observed_at"))
-        if observed.startswith(date):
-            events.append(event)
+        if len(observed) == 10:
+            # A date-only observation names a calendar day, not an instant.
+            if observed == date:
+                events.append(event)
             continue
         try:
             moment = datetime.fromisoformat(observed.replace("Z", "+00:00"))
@@ -253,7 +255,7 @@ async def start_investigation(request: Request):
         return _invalid("Expected a JSON object body.")
     article_id = payload.get("article_id")
     date = payload.get("date")
-    if not isinstance(article_id, str) or not _ARTICLE_ID.match(article_id):
+    if not isinstance(article_id, str) or not _ARTICLE_ID.fullmatch(article_id):
         return _invalid("Invalid article id.")
     if not isinstance(date, str) or not _valid_date(date):
         return _invalid("Invalid edition date.")
@@ -275,6 +277,9 @@ async def start_investigation(request: Request):
         return JSONResponse({"status": "complete", "story": story, "report": cached})
 
     key = f"{date}:{article_id}"
+    # Compute events before the registry checks: the checks below through
+    # registration run without an await, so concurrent starts cannot both pass.
+    events = await asyncio.to_thread(_events_for, date)
     job = _jobs.get(key)
     if job is not None and job.get("status") != "error":
         return JSONResponse(_job_payload(job, True), status_code=_job_status_code(job))
@@ -284,14 +289,14 @@ async def start_investigation(request: Request):
                              "reason": "The Investigation Desk is busy. Try again shortly."},
                             status_code=429)
 
-    job = _schedule(key, article, record, await asyncio.to_thread(_events_for, date))
+    job = _schedule(key, article, record, events)
     return JSONResponse(_job_payload(job, True), status_code=202)
 
 
 @router.get("/investigations/status/{article_id}")
 async def investigation_status(article_id: str, date: str = ""):
     """Poll the registry first; fall back to the cached archive, then missing."""
-    if not _ARTICLE_ID.match(article_id):
+    if not _ARTICLE_ID.fullmatch(article_id):
         return _invalid("Invalid article id.")
     if not _valid_date(date):
         return _invalid("Invalid edition date.")
