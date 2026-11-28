@@ -46,6 +46,24 @@ class ScheduleEnrichmentTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
 
 
+class EnrichmentDoneTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stale_task_does_not_clear_newer_guard(self):
+        async def noop():
+            return None
+
+        old = asyncio.ensure_future(noop())
+        new = asyncio.ensure_future(noop())
+        await asyncio.gather(old, new)
+        security._enrichment_task = new
+        try:
+            security._enrichment_done(old)
+            self.assertIs(security._enrichment_task, new)
+            security._enrichment_done(new)
+            self.assertIsNone(security._enrichment_task)
+        finally:
+            security._enrichment_task = None
+
+
 class GetBlotterTests(unittest.IsolatedAsyncioTestCase):
     async def test_get_blotter_concurrent_misses_scan_once(self):
         async def scan():
@@ -58,6 +76,19 @@ class GetBlotterTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(blotter.get_blotter(), blotter.get_blotter(), blotter.get_blotter())
         self.assertEqual(mock.await_count, 1)
         blotter._cache = None
+
+    async def test_get_blotter_retries_after_scan_failure(self):
+        mock = AsyncMock(side_effect=[RuntimeError("scan failed"), ([{"ip": "203.0.113.1"}], [])])
+        blotter._cache = None
+        try:
+            with patch.object(blotter, "check_fail2ban_bans", mock):
+                with self.assertRaises(RuntimeError):
+                    await blotter.get_blotter()
+                bans, probes = await blotter.get_blotter()
+            self.assertEqual(mock.await_count, 2)
+            self.assertEqual(bans, [{"ip": "203.0.113.1"}])
+        finally:
+            blotter._cache = None
 
 
 if __name__ == "__main__":
