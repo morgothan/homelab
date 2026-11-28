@@ -1,0 +1,371 @@
+"""Reader-requested investigations: start, queue, poll, and cached reuse."""
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import investigations
+import reader_on_demand
+
+
+DATE = "2026-11-27"
+REPORT = {
+    "id": "0" * 20,
+    "headline": "Resolver Failed Again",
+    "investigated_at": f"{DATE}T12:00:00+00:00",
+    "confidence": "medium",
+    "status": "complete",
+}
+ARTICLE = {
+    "headline": "Resolver Agent Crash",
+    "blurb": "Six queries failed this morning.",
+    "section": "Public Works",
+}
+ISSUE = {"source": "resolver-agent", "level": "error", "count": 6,
+         "message": "resolver agent crashed"}
+
+
+def _write_json(path, data):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+
+
+def _article_id(article=ARTICLE):
+    return investigations.article_fingerprint(article)
+
+
+def _app():
+    app = FastAPI()
+    app.include_router(reader_on_demand.router)
+    return app
+
+
+class OnDemandTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = self.temp.name
+        self.today_path = os.path.join(self.root, "today.json")
+        self.rolling_path = os.path.join(self.root, "rolling.json")
+        self.archive_dir = os.path.join(self.root, "archive")
+        os.makedirs(self.archive_dir)
+        self.events_path = os.path.join(self.root, "events.json")
+        self.jobs = {}
+        for module, attribute, value in (
+            (reader_on_demand, "TODAY_FILE", self.today_path),
+            (reader_on_demand, "ROLLING_FILE", self.rolling_path),
+            (reader_on_demand, "ARCHIVE_DIR", self.archive_dir),
+            (reader_on_demand, "EVENT_LEDGER_FILE", self.events_path),
+            (reader_on_demand, "VLLM_URL", "http://model"),
+            (reader_on_demand, "VLLM_MODEL", "local"),
+            (reader_on_demand, "_jobs", self.jobs),
+            (reader_on_demand, "_semaphore", None),
+            (reader_on_demand, "_semaphore_loop", None),
+            (reader_on_demand, "find_investigation_report", lambda _id: None),
+            (reader_on_demand, "find_investigation_by_incident_key", lambda _key: None),
+        ):
+            patcher = patch.object(module, attribute, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _write_live(self, article=ARTICLE, issues=None):
+        _write_json(self.today_path, {
+            "built_at": f"{DATE}T12:00:00+00:00",
+            "newspaper": [article],
+            "docker_issues": [],
+            "loki_issues": issues if issues is not None else [ISSUE],
+            "correlations": [],
+        })
+
+    def _write_archive(self, article=ARTICLE, issues=None, date=DATE):
+        _write_json(os.path.join(self.archive_dir, f"{date}.json"), {
+            "date": date,
+            "built_at": f"{date}T12:00:00+00:00",
+            "newspaper": [article],
+            "docker_issues": [],
+            "loki_issues": issues if issues is not None else [ISSUE],
+            "correlations": [{"service": "resolver-agent"}],
+        })
+
+    def _start(self, client, article_id=None, date=DATE):
+        return client.post("/api/reader/investigations/start", json={
+            "article_id": article_id or _article_id(),
+            "date": date,
+        })
+
+    def _poll(self, client, article_id=None, date=DATE, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        response = None
+        while time.monotonic() < deadline:
+            response = client.get(
+                f"/api/reader/investigations/status/{article_id or _article_id()}",
+                params={"date": date},
+            )
+            if response.json().get("status") not in ("queued", "running"):
+                return response
+            time.sleep(0.02)
+        return response
+
+
+class StartTests(OnDemandTestCase):
+    def test_eligible_story_schedules_one_investigation_and_reports_completion(self):
+        self._write_live()
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                started = self._start(client)
+                self.assertEqual(started.status_code, 202)
+                body = started.json()
+                self.assertIn(body["status"], ("queued", "running"))
+                self.assertEqual(body["story"], {
+                    "headline": ARTICLE["headline"],
+                    "blurb": ARTICLE["blurb"],
+                    "section": ARTICLE["section"],
+                })
+
+                finished = self._poll(client)
+                self.assertEqual(finished.status_code, 200)
+                self.assertEqual(finished.json()["status"], "complete")
+                self.assertEqual(finished.json()["report"], REPORT)
+                investigate.assert_awaited_once()
+
+    def test_duplicate_start_does_not_schedule_a_second_investigation(self):
+        self._write_live()
+
+        async def slow_investigation(**_kwargs):
+            await asyncio.sleep(0.1)
+            return REPORT
+
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(side_effect=slow_investigation)) as investigate:
+            with TestClient(_app()) as client:
+                first = self._start(client)
+                second = self._start(client)
+                self.assertEqual(first.status_code, 202)
+                self.assertEqual(second.status_code, 202)
+                self.assertIn(second.json()["status"], ("queued", "running"))
+                self.assertEqual(self._poll(client).json()["status"], "complete")
+                investigate.assert_awaited_once()
+
+    def test_ineligible_story_returns_reason_without_scheduling(self):
+        self._write_live(article={"headline": "Tdarr Update Available",
+                                  "blurb": "Version 3 is pending.",
+                                  "section": "City Hall"})
+        with patch.object(reader_on_demand, "investigate_story", AsyncMock()) as investigate:
+            client = TestClient(_app())
+            response = self._start(client, _article_id({"headline": "Tdarr Update Available",
+                                                        "blurb": "Version 3 is pending."}))
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["status"], "ineligible")
+            self.assertTrue(body["reason"])
+            self.assertEqual(body["story"]["headline"], "Tdarr Update Available")
+            investigate.assert_not_called()
+            self.assertEqual(self.jobs, {})
+
+    def test_cached_archive_report_is_reused_by_article_id(self):
+        self._write_live()
+        with patch.object(reader_on_demand, "find_investigation_report",
+                          return_value=REPORT) as lookup, \
+                patch.object(reader_on_demand, "investigate_story", AsyncMock()) as investigate:
+            client = TestClient(_app())
+            response = self._start(client)
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["status"], "complete")
+            self.assertEqual(body["report"], REPORT)
+            lookup.assert_called_once_with(_article_id())
+            investigate.assert_not_called()
+            self.assertEqual(self.jobs, {})
+
+    def test_cached_archive_report_is_reused_by_incident_key(self):
+        self._write_live()
+        with patch.object(reader_on_demand, "find_investigation_report", return_value=None), \
+                patch.object(reader_on_demand, "find_investigation_by_incident_key",
+                             return_value=REPORT) as lookup, \
+                patch.object(reader_on_demand, "investigate_story", AsyncMock()) as investigate:
+            client = TestClient(_app())
+            response = self._start(client)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["status"], "complete")
+            lookup.assert_called_once()
+            self.assertNotEqual(lookup.call_args.args[0], "")
+            investigate.assert_not_called()
+
+    def test_unknown_article_is_a_404(self):
+        self._write_live()
+        client = TestClient(_app())
+
+        response = self._start(client, article_id="f" * 20)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["status"], "error")
+
+    def test_archive_record_is_searched_when_no_live_edition_matches(self):
+        self._write_archive()
+        client = TestClient(_app())
+
+        with patch.object(reader_on_demand, "find_investigation_report", return_value=None), \
+                patch.object(reader_on_demand, "find_investigation_by_incident_key",
+                             return_value=None):
+            response = self._start(client)
+
+        self.assertEqual(response.status_code, 202)
+
+    def test_malformed_ids_and_dates_are_400(self):
+        self._write_live()
+        client = TestClient(_app())
+
+        for payload in (
+            {"article_id": "ABC", "date": DATE},
+            {"article_id": "f" * 20, "date": "2026-13-40"},
+            {"article_id": _article_id()},
+            {"date": DATE},
+            {},
+        ):
+            response = client.post("/api/reader/investigations/start", json=payload)
+            self.assertEqual(response.status_code, 400, payload)
+
+    def test_invalid_json_body_is_400(self):
+        client = TestClient(_app())
+
+        response = client.post("/api/reader/investigations/start",
+                               content=b"not-json",
+                               headers={"content-type": "application/json"})
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_queue_cap_returns_429_busy(self):
+        self._write_live()
+        for index in range(reader_on_demand.MAX_ACTIVE):
+            self.jobs[f"other-{index}"] = {"status": "running", "story": {}}
+        client = TestClient(_app())
+
+        response = self._start(client)
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["status"], "busy")
+        self.assertNotIn(f"{DATE}:{_article_id()}", self.jobs)
+
+    def test_errored_job_is_replaced_and_retried(self):
+        self._write_live()
+        key = f"{DATE}:{_article_id()}"
+        self.jobs[key] = {"status": "error", "story": {"headline": ARTICLE["headline"]},
+                          "reason": "failed"}
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                response = self._start(client)
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(self._poll(client).json()["status"], "complete")
+                investigate.assert_awaited_once()
+
+    def test_job_exception_is_reported_as_error_and_can_be_retried(self):
+        self._write_live()
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(side_effect=RuntimeError("boom"))):
+            with TestClient(_app()) as client:
+                self._start(client)
+                failed = self._poll(client)
+                self.assertEqual(failed.json()["status"], "error")
+                self.assertTrue(failed.json()["reason"])
+
+                with patch.object(reader_on_demand, "investigate_story",
+                                  AsyncMock(return_value=REPORT)):
+                    retried = self._start(client)
+                    self.assertEqual(retried.status_code, 202)
+                    self.assertEqual(self._poll(client).json()["status"], "complete")
+
+    def test_events_are_filtered_to_the_requested_eastern_date(self):
+        self._write_live()
+        _write_json(self.events_path, [
+            {"event_id": "a", "observed_at": "2026-11-26T12:00:00+00:00"},
+            {"event_id": "b", "observed_at": f"{DATE}T12:00:00+00:00"},
+            {"event_id": "c", "observed_at": "garbage"},
+        ])
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                self._start(client)
+                self._poll(client)
+
+        events = investigate.await_args.kwargs["events"]
+        # 04:00 UTC on the 27th is still the 26th in Eastern time.
+        self.assertEqual([event["event_id"] for event in events], ["b"])
+
+
+class StatusTests(OnDemandTestCase):
+    def test_missing_status_when_no_job_or_archive_report(self):
+        client = TestClient(_app())
+
+        response = client.get(f"/api/reader/investigations/status/{_article_id()}",
+                              params={"date": DATE})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "missing"})
+
+    def test_archived_report_is_complete_without_a_job(self):
+        with patch.object(reader_on_demand, "find_investigation_report",
+                          return_value=REPORT):
+            client = TestClient(_app())
+            response = client.get(f"/api/reader/investigations/status/{_article_id()}",
+                                  params={"date": DATE})
+
+        self.assertEqual(response.json(), {"status": "complete", "report": REPORT})
+
+    def test_registry_job_wins_over_the_archive(self):
+        key = f"{DATE}:{_article_id()}"
+        self.jobs[key] = {"status": "running", "story": {}}
+        with patch.object(reader_on_demand, "find_investigation_report",
+                          return_value=REPORT) as lookup:
+            client = TestClient(_app())
+            response = client.get(f"/api/reader/investigations/status/{_article_id()}",
+                                  params={"date": DATE})
+
+        self.assertEqual(response.json(), {"status": "running"})
+        lookup.assert_not_called()
+
+    def test_error_job_status_includes_reason(self):
+        key = f"{DATE}:{_article_id()}"
+        self.jobs[key] = {"status": "error", "story": {}, "reason": "The desk failed."}
+        client = TestClient(_app())
+
+        response = client.get(f"/api/reader/investigations/status/{_article_id()}",
+                              params={"date": DATE})
+
+        self.assertEqual(response.json(), {"status": "error", "reason": "The desk failed."})
+
+    def test_invalid_status_requests_are_400(self):
+        client = TestClient(_app())
+
+        self.assertEqual(client.get("/api/reader/investigations/status/XYZ",
+                                    params={"date": DATE}).status_code, 400)
+        self.assertEqual(client.get(f"/api/reader/investigations/status/{_article_id()}",
+                                    params={"date": "today"}).status_code, 400)
+        self.assertEqual(client.get(f"/api/reader/investigations/status/{_article_id()}"
+                                    ).status_code, 400)
+
+
+class RouterTests(unittest.TestCase):
+    def test_router_is_included_in_web_app(self):
+        import web
+
+        with TestClient(web.app) as client:
+            response = client.get(f"/api/reader/investigations/status/{'f' * 20}",
+                                  params={"date": "2026-01-01"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "missing")

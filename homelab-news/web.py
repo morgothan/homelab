@@ -43,6 +43,7 @@ from containers import get_container_status, get_container_status_async
 from runtime import configure_logging
 from blotter import get_blotter
 from reader_api import router as reader_api_router
+from reader_on_demand import router as reader_on_demand_router
 from reader_ops import router as reader_ops_router
 
 # Configured at import time (not under __main__) because `web:app` is launched
@@ -53,6 +54,7 @@ log = logging.getLogger(__name__)
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(reader_api_router)
 app.include_router(reader_ops_router)
+app.include_router(reader_on_demand_router)
 
 # The Solid reader client is built into /reader-static (outside /app, so a
 # source-mounted test run does not hide the build) and served from the root.
