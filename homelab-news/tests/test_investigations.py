@@ -59,7 +59,7 @@ class InvestigationTests(unittest.TestCase):
             path = os.path.join(tmp, "investigations.json")
             reports = asyncio.run(investigations.investigate_edition(
                 articles=[article], docker_issues=[], loki_issues=[issue], events=[], correlations=[],
-                cache_path=path, llm_url="http://model", llm_model="local", llm_timeout=5,
+                cache_path=path, llm_url="http://model", llm_model="local",
             ))
             self.assertEqual(len(reports), 1)
             self.assertEqual(reports[0]["confidence"], "medium")
@@ -71,7 +71,7 @@ class InvestigationTests(unittest.TestCase):
 
             cached = asyncio.run(investigations.investigate_edition(
                 articles=[article], docker_issues=[], loki_issues=[issue], events=[], correlations=[],
-                cache_path=path, llm_url="http://model", llm_model="local", llm_timeout=5,
+                cache_path=path, llm_url="http://model", llm_model="local",
             ))
             self.assertEqual(cached, reports)
             self.assertEqual(complete.await_count, 2)
@@ -153,7 +153,7 @@ class InvestigateStoryTests(unittest.TestCase):
                                  AsyncMock(return_value=self.ANALYSIS)) as complete:
                 report = asyncio.run(investigations.investigate_story(
                     article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
-                    llm_url="http://model", llm_model="local", llm_timeout=5,
+                    llm_url="http://model", llm_model="local",
                 ))
             self.assertIsNotNone(report)
             self.assertEqual(report["id"], investigations.article_fingerprint(self.ARTICLE))
@@ -175,7 +175,7 @@ class InvestigateStoryTests(unittest.TestCase):
                     patch.object(investigations, "_complete", AsyncMock(return_value=None)):
                 report = asyncio.run(investigations.investigate_story(
                     article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
-                    llm_url="http://model", llm_model="local", llm_timeout=5,
+                    llm_url="http://model", llm_model="local",
                 ))
             self.assertIsNone(report)
             self.assertFalse(os.path.exists(archive_path))
@@ -185,11 +185,11 @@ class InvestigateStoryTests(unittest.TestCase):
             self.assertIsNone(asyncio.run(investigations.investigate_story(
                 article={"headline": "", "blurb": "Text", "section": "City Hall"},
                 issues=[self.ISSUE], events=[], correlations=[],
-                llm_url="http://model", llm_model="local", llm_timeout=5,
+                llm_url="http://model", llm_model="local",
             )))
             self.assertIsNone(asyncio.run(investigations.investigate_story(
                 article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
-                llm_url="", llm_model="local", llm_timeout=5,
+                llm_url="", llm_model="local",
             )))
         complete.assert_not_awaited()
 
@@ -210,10 +210,10 @@ class InvestigateStoryTests(unittest.TestCase):
         with patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)), \
                 patch.object(investigations, "persist_investigations",
                              MagicMock(return_value=[])) as persist, \
-                patch("reader_ops.find_investigation_report", lookup):
+                patch("investigations.find_investigation_report", lookup):
             report = asyncio.run(investigations.investigate_story(
                 article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
-                llm_url="http://model", llm_model="local", llm_timeout=5,
+                llm_url="http://model", llm_model="local",
             ))
         self.assertEqual(report, archived)
         persist.assert_called_once()
@@ -224,10 +224,10 @@ class InvestigateStoryTests(unittest.TestCase):
         with patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)), \
                 patch.object(investigations, "persist_investigations",
                              MagicMock(return_value=[])), \
-                patch("reader_ops.find_investigation_report", lambda rid: None):
+                patch("investigations.find_investigation_report", lambda rid: None):
             report = asyncio.run(investigations.investigate_story(
                 article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
-                llm_url="http://model", llm_model="local", llm_timeout=5,
+                llm_url="http://model", llm_model="local",
             ))
         self.assertEqual(report["id"], investigations.article_fingerprint(self.ARTICLE))
         self.assertEqual(report["triage_reason"], "Requested by reader")
@@ -244,7 +244,7 @@ class InvestigateStoryTests(unittest.TestCase):
                 patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)):
             report = asyncio.run(investigations.investigate_story(
                 article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
-                llm_url="http://model", llm_model="local", llm_timeout=5,
+                llm_url="http://model", llm_model="local",
             ))
         self.assertIsNotNone(report)
         self.assertEqual(len(threads), 1)
@@ -299,7 +299,7 @@ class IncidentIdentityTests(unittest.TestCase):
                 reports = asyncio.run(investigations.investigate_edition(
                     articles=[article], docker_issues=[], loki_issues=[self.ISSUE],
                     events=[], correlations=[], cache_path=os.path.join(tmp, "cache.json"),
-                    llm_url="http://model", llm_model="local", llm_timeout=5,
+                    llm_url="http://model", llm_model="local",
                 ))
         self.assertEqual([report["id"] for report in reports], ["archived-report"])
         complete.assert_not_awaited()
@@ -333,7 +333,7 @@ class IncidentIdentityTests(unittest.TestCase):
                 reports = asyncio.run(investigations.investigate_edition(
                     articles=[article], docker_issues=[], loki_issues=[self.ISSUE],
                     events=[], correlations=[], cache_path=os.path.join(tmp, "cache.json"),
-                    llm_url="http://model", llm_model="local", llm_timeout=5,
+                    llm_url="http://model", llm_model="local",
                 ))
         self.assertEqual(len(reports), 1)
         self.assertNotEqual(reports[0]["id"], stale["id"])
@@ -396,11 +396,11 @@ class HindsightRetainInvestigationTests(unittest.TestCase):
 
 class PersistInvestigationTests(unittest.TestCase):
     A = {"id": "a", "headline": "Resolver Agent Failed", "finding": "Cause A.",
-         "confidence": "low", "impact": "Minor.", "investigated_at": "2026-10-15T12:00:00+00:00"}
+         "confidence": "low", "impact": "Minor.", "investigated_at": datetime.now(timezone.utc).isoformat()}
     B = {"id": "b", "headline": "Disk Nearly Full", "finding": "Cause B.",
-         "confidence": "high", "impact": "Severe.", "investigated_at": "2026-10-15T12:01:00+00:00"}
+         "confidence": "high", "impact": "Severe.", "investigated_at": datetime.now(timezone.utc).isoformat()}
     C = {"id": "c", "headline": "Backup Missed", "finding": "Cause C.",
-         "confidence": "medium", "impact": "Moderate.", "investigated_at": "2026-10-15T12:02:00+00:00"}
+         "confidence": "medium", "impact": "Moderate.", "investigated_at": datetime.now(timezone.utc).isoformat()}
 
     def test_fresh_path_returns_all_and_persists_both(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -434,6 +434,40 @@ class PersistInvestigationTests(unittest.TestCase):
                 new = investigations.persist_investigations([])
             self.assertEqual(new, [])
             self.assertEqual([r["id"] for r in self._load(path)], ["a"])
+
+    @staticmethod
+    def _aged(report_id, days=None):
+        report = {"id": report_id, "headline": report_id, "finding": "x"}
+        if days is not None:
+            report["investigated_at"] = (
+                datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        return report
+
+    def test_persist_prunes_reports_older_than_retention(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "archive.json")
+            with open(path, "w", encoding="utf-8") as out:
+                json.dump([self._aged("old", 61), self._aged("recent", 10),
+                           self._aged("no-ts")], out)
+            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+                new = investigations.persist_investigations([self._aged("new", 0)])
+            self.assertEqual([r["id"] for r in new], ["new"])
+            self.assertEqual({r["id"] for r in self._load(path)}, {"recent", "no-ts", "new"})
+
+    def test_persist_prunes_even_when_nothing_new(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "archive.json")
+            recent = self._aged("recent", 1)
+            with open(path, "w", encoding="utf-8") as out:
+                json.dump([self._aged("old", 90), recent], out)
+            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+                new = investigations.persist_investigations([recent])
+            self.assertEqual(new, [])
+            self.assertEqual({r["id"] for r in self._load(path)}, {"recent"})
+
+    def test_investigations_module_does_not_import_reader_ops(self):
+        with open(investigations.__file__, encoding="utf-8") as source:
+            self.assertNotIn("reader_ops", source.read())
 
     def _load(self, path):
         with open(path, encoding="utf-8") as source:

@@ -81,7 +81,9 @@ class ReaderOpsTestCase(unittest.TestCase):
             ("INVESTIGATIONS_ARCHIVE_FILE", "investigations_archive.json"),
         ):
             path = os.path.join(self.root, name)
-            patcher = patch.object(reader_ops, attribute, path)
+            patcher = patch.object(
+                investigations.config if attribute == "INVESTIGATIONS_ARCHIVE_FILE" else reader_ops,
+                attribute, path)
             patcher.start()
             self.addCleanup(patcher.stop)
             self.paths[attribute] = path
@@ -93,7 +95,7 @@ class ReaderOpsTestCase(unittest.TestCase):
         cache_patcher = patch.object(blotter_module, "_cache", None)
         cache_patcher.start()
         self.addCleanup(cache_patcher.stop)
-        grouped_patcher = patch.object(reader_ops, "_grouped_cache", None)
+        grouped_patcher = patch.object(investigations, "_grouped_cache", None)
         grouped_patcher.start()
         self.addCleanup(grouped_patcher.stop)
         self.client = TestClient(_app())
@@ -761,6 +763,11 @@ class InvestigationsTests(ReaderOpsTestCase):
         self.assertEqual(
             self.client.get("/api/reader/investigations/group/nope").status_code, 404)
 
+    def test_investigation_detail_404_for_pruned_id(self):
+        self._write_reports(2)
+        self.assertEqual(
+            self.client.get("/api/reader/investigations/pruned-id").status_code, 404)
+
     def test_grouped_archive_loads_once_for_list_group_and_detail(self):
         self._write_reports(55)
         loads = []
@@ -832,18 +839,18 @@ class InvestigationLookupTests(ReaderOpsTestCase):
 
     def test_find_investigation_report_by_id(self):
         _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
-        found = reader_ops.find_investigation_report("new-1")
+        found = investigations.find_investigation_report("new-1")
         self.assertEqual(found["id"], "new-1")
         self.assertEqual(found["headline"], "Recurring Resolver Failure Again")
-        self.assertIsNone(reader_ops.find_investigation_report("missing"))
-        self.assertIsNone(reader_ops.find_investigation_report(""))
+        self.assertIsNone(investigations.find_investigation_report("missing"))
+        self.assertIsNone(investigations.find_investigation_report(""))
 
     def test_find_investigation_by_incident_key_prefers_newest(self):
         _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
-        found = reader_ops.find_investigation_by_incident_key("key-a")
+        found = investigations.find_investigation_by_incident_key("key-a")
         self.assertEqual(found["id"], "new-1")
-        self.assertIsNone(reader_ops.find_investigation_by_incident_key("key-c"))
-        self.assertIsNone(reader_ops.find_investigation_by_incident_key(""))
+        self.assertIsNone(investigations.find_investigation_by_incident_key("key-c"))
+        self.assertIsNone(investigations.find_investigation_by_incident_key(""))
 
     def test_lookup_uses_the_grouped_archive_cache(self):
         _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
@@ -858,9 +865,9 @@ class InvestigationLookupTests(ReaderOpsTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-        reader_ops.find_investigation_report("new-1")
-        reader_ops.find_investigation_report("other-1")
-        reader_ops.find_investigation_by_incident_key("key-a")
+        investigations.find_investigation_report("new-1")
+        investigations.find_investigation_report("other-1")
+        investigations.find_investigation_by_incident_key("key-a")
 
         self.assertEqual(len(loads), 1)
 

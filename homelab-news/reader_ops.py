@@ -9,19 +9,18 @@ importing it back would be circular.
 """
 
 import asyncio
-import os
 from collections import Counter
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from config import (
-    EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE, INVESTIGATIONS_ARCHIVE_FILE,
+    EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE,
     LIBRARY_SCAN_FILE, PERIODIC_FILE, RECENT_MEDIA_FILE, REFRESH_INTERVAL, ROLLING_FILE,
     TREND_INTELLIGENCE_FILE, UPDATES_FILE,
 )
 import article_snapshots
-from investigations import group_related_investigations
+from investigations import grouped_archive
 import media
 from reader_common import cache_headers, clamp, load_redacted, offset as _offset_value, record_date, text
 from reader import project_edition
@@ -43,60 +42,10 @@ _SUMMARY_FIELDS = ("id", "headline", "investigated_at", "confidence", "status")
 _EVENT_FIELDS = ("event_id", "service", "event_type", "observed_at", "severity",
                  "source", "attributes")
 
-# The ~20 MB investigation archive is parsed and grouped once per archive mtime;
-# list, group and detail all read from this cache.
-_grouped_cache: tuple[str, int | None, list[dict], list[dict]] | None = None
-
-
-def _grouped_archive() -> tuple[list[dict], list[dict]]:
-    """Return ``(reports, groups)``, reparsing only when the archive mtime changes."""
-    global _grouped_cache
-    try:
-        stamp = os.stat(INVESTIGATIONS_ARCHIVE_FILE).st_mtime_ns
-    except OSError:
-        stamp = None
-    if (_grouped_cache is not None
-            and _grouped_cache[0] == INVESTIGATIONS_ARCHIVE_FILE
-            and _grouped_cache[1] == stamp):
-        return _grouped_cache[2], _grouped_cache[3]
-    loaded = load_redacted(INVESTIGATIONS_ARCHIVE_FILE)
-    reports = [report for report in loaded if isinstance(report, dict)] if isinstance(loaded, list) else []
-    groups = group_related_investigations(reports)
-    _grouped_cache = (INVESTIGATIONS_ARCHIVE_FILE, stamp, reports, groups)
-    return reports, groups
-
-
 def _group_leader_id(group: dict) -> str:
     """Return the leader (newest) report id that identifies a group."""
     reports = group.get("reports") or []
     return text(reports[0].get("id")) if reports else ""
-
-
-def find_investigation_report(report_id: str) -> dict | None:
-    """Return the cached archived report whose id is REPORT_ID, or None.
-
-    Reads the mtime-cached grouped archive so polling and start requests do not
-    reparse the multi-megabyte investigation archive on every call.
-    """
-    if not report_id:
-        return None
-    reports, _ = _grouped_archive()
-    for report in reports:
-        if text(report.get("id")) == report_id:
-            return report
-    return None
-
-
-def find_investigation_by_incident_key(key: str) -> dict | None:
-    """Return the newest cached archived report for incident KEY, or None."""
-    if not key:
-        return None
-    reports, _ = _grouped_archive()
-    matches = [report for report in reports
-               if text(report.get("incident_key")) == key]
-    if not matches:
-        return None
-    return max(matches, key=lambda report: text(report.get("investigated_at")))
 
 
 def _enrich_async(ips: list[str], abuse_only_ips: set[str]) -> None:
@@ -373,7 +322,7 @@ def service_timeline(name: str, offset: int = 0, limit: int = 100):
 @router.get("/investigations")
 def investigations(offset: int = 0, limit: int = 20):
     """Return investigation groups, paginated and bounded to leader summaries."""
-    _, groups = _grouped_archive()
+    _, groups = grouped_archive()
     offset = _offset_value(offset)
     limit = clamp(limit, 1, INVESTIGATION_LIMIT_MAX)
     page = groups[offset:offset + limit]
@@ -396,7 +345,7 @@ def investigations(offset: int = 0, limit: int = 20):
 @router.get("/investigations/group/{group_id}")
 def investigation_group(group_id: str, offset: int = 0, limit: int = 50):
     """Return one page of a group's full reports, newest-first."""
-    _, groups = _grouped_archive()
+    _, groups = grouped_archive()
     for group in groups:
         if _group_leader_id(group) == group_id:
             offset = _offset_value(offset)
@@ -418,7 +367,7 @@ def investigation_group(group_id: str, offset: int = 0, limit: int = 50):
 @router.get("/investigations/{report_id}")
 def investigation_detail(report_id: str):
     """Return one archived investigation report from the cached grouped archive."""
-    reports, _ = _grouped_archive()
+    reports, _ = grouped_archive()
     for report in reports:
         if text(report.get("id")) == report_id:
             return JSONResponse({"report": report}, headers=cache_headers(300))

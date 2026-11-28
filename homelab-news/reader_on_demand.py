@@ -21,13 +21,13 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from config import (
-    ARCHIVE_DIR, EVENT_LEDGER_FILE, OLLAMA_TIMEOUT, ROLLING_FILE, TODAY_FILE,
+    ARCHIVE_DIR, EVENT_LEDGER_FILE, ROLLING_FILE, TODAY_FILE,
     VLLM_MODEL, VLLM_URL,
 )
 import article_snapshots
 from investigations import article_fingerprint, incident_key, investigate_story, story_eligibility
 from reader_common import ET, clean, load_redacted, text, valid_date
-from reader_ops import find_investigation_by_incident_key, find_investigation_report
+from investigations import find_investigation_by_incident_key, find_investigation_report
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ async def _run_job(key: str) -> None:
             report = await investigate_story(
                 article=job["article"], issues=job["issues"], events=job["events"],
                 correlations=job["correlations"],
-                llm_url=VLLM_URL, llm_model=VLLM_MODEL, llm_timeout=OLLAMA_TIMEOUT,
+                llm_url=VLLM_URL, llm_model=VLLM_MODEL,
             )
         except Exception:
             log.exception("On-demand investigation failed for %s", key)

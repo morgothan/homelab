@@ -20,7 +20,7 @@ from typing import Optional
 import httpx
 
 from config import (
-    EVENT_LEDGER_FILE, INVESTIGATIONS_FILE, OLLAMA_TIMEOUT, TODAY_FILE,
+    EVENT_LEDGER_FILE, INVESTIGATIONS_FILE, TODAY_FILE,
     UPDATE_DETECTION_STATE_FILE, UPDATES_FILE, VLLM_MODEL, VLLM_URL,
 )
 from homelab_news.capabilities import configured_capabilities
@@ -550,7 +550,6 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
             cache_path=INVESTIGATIONS_FILE,
             llm_url=VLLM_URL,
             llm_model=VLLM_MODEL,
-            llm_timeout=OLLAMA_TIMEOUT,
         )
         new_reports = persist_investigations(investigations)
         if new_reports:

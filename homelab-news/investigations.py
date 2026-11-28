@@ -13,7 +13,7 @@ from typing import Any
 import config
 from storage import load_json, save_json
 from privacy import redact_data
-from reader_common import clean
+from reader_common import clean, load_redacted, text
 
 log = logging.getLogger(__name__)
 
@@ -201,6 +201,57 @@ def group_related_investigations(reports: list[dict[str, Any]]) -> list[dict[str
     return [{"reports": g["reports"], "count": g["count"]} for g in groups]
 
 
+# The ~20 MB investigation archive is parsed and grouped once per archive mtime;
+# list, group, detail and the on-demand lookups all read from this cache.
+_grouped_cache: tuple[str, int | None, list[dict], list[dict]] | None = None
+
+
+def grouped_archive() -> tuple[list[dict], list[dict]]:
+    """Return ``(reports, groups)``, reparsing only when the archive mtime changes."""
+    global _grouped_cache
+    path = config.INVESTIGATIONS_ARCHIVE_FILE
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        stamp = None
+    if (_grouped_cache is not None
+            and _grouped_cache[0] == path
+            and _grouped_cache[1] == stamp):
+        return _grouped_cache[2], _grouped_cache[3]
+    loaded = load_redacted(path)
+    reports = [report for report in loaded if isinstance(report, dict)] if isinstance(loaded, list) else []
+    groups = group_related_investigations(reports)
+    _grouped_cache = (path, stamp, reports, groups)
+    return reports, groups
+
+
+def find_investigation_report(report_id: str) -> dict | None:
+    """Return the cached archived report whose id is REPORT_ID, or None.
+
+    Reads the mtime-cached grouped archive so polling and start requests do not
+    reparse the multi-megabyte investigation archive on every call.
+    """
+    if not report_id:
+        return None
+    reports, _ = grouped_archive()
+    for report in reports:
+        if text(report.get("id")) == report_id:
+            return report
+    return None
+
+
+def find_investigation_by_incident_key(key: str) -> dict | None:
+    """Return the newest cached archived report for incident KEY, or None."""
+    if not key:
+        return None
+    reports, _ = grouped_archive()
+    matches = [report for report in reports
+               if text(report.get("incident_key")) == key]
+    if not matches:
+        return None
+    return max(matches, key=lambda report: text(report.get("investigated_at")))
+
+
 def _evidence_text(value: object, limit: int) -> str:
     """Bound log-derived text and redact common credentials and injected directives."""
     text = clean(value, limit)
@@ -232,14 +283,12 @@ def _json_object(content: str) -> dict[str, Any] | None:
             return None
 
 
-async def _complete(*, url: str, model: str, timeout: int, system: str,
+async def _complete(*, url: str, model: str, system: str,
                     payload: object, max_tokens: int) -> dict[str, Any] | None:
     """Dispatch a single bounded investigation LLM call.
 
     Thin wrapper over :func:`llm.complete`: redacts the untrusted evidence payload
     and parses the model's content back into a dict (or ``None`` on failure).
-    ``timeout`` mirrors the call-site ``llm_timeout``, which every production caller
-    sets to ``config.OLLAMA_TIMEOUT`` — the fixed timeout :func:`llm.complete` uses.
     """
     from llm import complete
 
@@ -360,8 +409,7 @@ def _validate_report(raw: dict[str, Any] | None, article: dict[str, str],
 async def investigate_edition(*, articles: list[dict], docker_issues: list[dict],
                               loki_issues: list[dict], events: list[dict],
                               correlations: list[dict], cache_path: str,
-                              llm_url: str, llm_model: str,
-                              llm_timeout: int) -> list[dict[str, Any]]:
+                              llm_url: str, llm_model: str) -> list[dict[str, Any]]:
     """Triage an edition and investigate only unresolved, worthwhile incidents.
 
     A candidate whose log condition matches a report investigated within
@@ -415,7 +463,7 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
 
     if uncached:
         triage = await _complete(
-            url=llm_url, model=llm_model, timeout=llm_timeout, max_tokens=900,
+            url=llm_url, model=llm_model, max_tokens=900,
             system=(
                 "You are a cautious incident triage editor. Decide which stories need deeper analysis. "
                 "Investigate only when the realistic cause is not already established and learning it "
@@ -441,7 +489,7 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
 
     for article, decision in selected[:MAX_INVESTIGATIONS]:
         raw = await _complete(
-            url=llm_url, model=llm_model, timeout=llm_timeout, max_tokens=1400,
+            url=llm_url, model=llm_model, max_tokens=1400,
             system=_INVESTIGATION_SYSTEM_PROMPT,
             payload=build_evidence(article, issues, events, correlations),
         )
@@ -463,8 +511,7 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
 
 
 async def investigate_story(*, article: dict, issues: list[dict], events: list[dict],
-                            correlations: list[dict], llm_url: str, llm_model: str,
-                            llm_timeout: int) -> dict[str, Any] | None:
+                            correlations: list[dict], llm_url: str, llm_model: str) -> dict[str, Any] | None:
     """Investigate one reader-requested story and persist its report.
 
     Builds the same candidate shape and evidence packet as the edition desk, using
@@ -484,7 +531,7 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
         "incident_key": incident_key({"headline": headline}, issues),
     }
     raw = await _complete(
-        url=llm_url, model=llm_model, timeout=llm_timeout, max_tokens=1400,
+        url=llm_url, model=llm_model, max_tokens=1400,
         system=_INVESTIGATION_SYSTEM_PROMPT,
         payload=build_evidence(candidate, issues, events, correlations),
     )
@@ -496,12 +543,21 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
     if not appended:
         # The id is already archived (e.g. an earlier request persisted it): return
         # the archived report so the response and the archive agree.
-        from reader_ops import find_investigation_report
-
         archived = await asyncio.to_thread(find_investigation_report, report["id"])
         if archived is not None:
             return archived
     return report
+
+
+def _older_than(stamp: Any, cutoff: datetime) -> bool:
+    """True when STAMP parses to a time before CUTOFF; missing or bad stamps are kept."""
+    try:
+        moment = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment < cutoff
 
 
 def persist_investigations(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -511,7 +567,9 @@ def persist_investigations(reports: list[dict[str, Any]]) -> list[dict[str, Any]
     existing archive list and appends only the reports whose ``id`` is not already present,
     so repeated calls and concurrent workers are idempotent (no duplicates). Persists via
     ``save_json`` (which applies redaction and atomic replace) and returns ONLY the newly
-    appended subset, so the caller retains exactly those to Hindsight. Empty input is a
+    appended subset, so the caller retains exactly those to Hindsight. Existing reports older than
+    ``config.INVESTIGATION_RETENTION_DAYS`` are pruned in the same locked write (reports with
+    a missing or unparseable ``investigated_at`` are kept). Empty input is a
     no-op that returns ``[]`` and leaves the archive untouched.
     """
     if not reports:
@@ -530,8 +588,10 @@ def persist_investigations(reports: list[dict[str, Any]]) -> list[dict[str, Any]
                 r for r in reports
                 if isinstance(r, dict) and r.get("id") and r["id"] not in present
             ]
-            if new_reports:
-                archive = existing + new_reports
+            cutoff = datetime.now(timezone.utc) - timedelta(days=config.INVESTIGATION_RETENTION_DAYS)
+            kept = [r for r in existing if not _older_than(r.get("investigated_at"), cutoff)]
+            if new_reports or len(kept) != len(existing):
+                archive = kept + new_reports
                 save_json(path, archive)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)

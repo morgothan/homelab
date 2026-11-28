@@ -114,6 +114,7 @@ INVESTIGATIONS_ARCHIVE_FILE = os.path.join(DATA_DIR, "investigations_archive.jso
 # Recurring log conditions already investigated within this window are reused
 # instead of spending another analysis on a differently-worded headline.
 INCIDENT_REINVESTIGATE_HOURS = _integer("INCIDENT_REINVESTIGATE_HOURS", 168)
+INVESTIGATION_RETENTION_DAYS = _integer("INVESTIGATION_RETENTION_DAYS", 60)
 
 PVE_SSH_HOST = os.getenv("PVE_SSH_HOST", "")
 TRUENAS_SSH_HOST = os.getenv("TRUENAS_SSH_HOST", "")
