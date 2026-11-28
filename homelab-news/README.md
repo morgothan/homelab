@@ -1,4 +1,4 @@
-# The Sketchy As Fuckistan Times
+# Homelab News
 
 A self-hosted operations digest that presents homelab activity as a newspaper. It gathers container state, logs, metrics, backup status, security events, media activity, and software updates, then uses an OpenAI-compatible local LLM endpoint to generate concise articles and trend reports.
 
