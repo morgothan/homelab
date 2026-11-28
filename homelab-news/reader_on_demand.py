@@ -115,7 +115,8 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
 
 
 def _events_for(date: str) -> list[dict]:
-    """Return ledger events observed on DATE's Eastern calendar day."""
+    """Return the newest ledger events observed on DATE's Eastern calendar day."""
+    # The ledger is newest-first, so the first MAX_EVENTS entries are the newest.
     ledger = _load_redacted(EVENT_LEDGER_FILE)
     if not isinstance(ledger, list):
         return []
@@ -137,7 +138,7 @@ def _events_for(date: str) -> list[dict]:
             moment = moment.replace(tzinfo=timezone.utc)
         if moment.astimezone(_ET).strftime("%Y-%m-%d") == date:
             events.append(event)
-    return events[-MAX_EVENTS:]
+    return events[:MAX_EVENTS]
 
 
 def _cached_report(article_id: str, incident: str | None) -> dict | None:

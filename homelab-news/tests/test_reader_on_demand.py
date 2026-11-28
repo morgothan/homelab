@@ -306,17 +306,51 @@ class StartTests(OnDemandTestCase):
         events = investigate.await_args.kwargs["events"]
         self.assertEqual([event["event_id"] for event in events], ["a"])
 
-    def test_archive_day_without_issues_or_events_is_ineligible(self):
+    def test_archive_day_without_evidence_is_still_eligible(self):
         self._write_archive(issues=[])
-        with patch.object(reader_on_demand, "investigate_story", AsyncMock()) as investigate:
-            client = TestClient(_app())
-            response = self._start(client)
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                response = self._start(client)
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(self._poll(client).json()["status"], "complete")
+                investigate.assert_awaited_once()
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["status"], "ineligible")
-        self.assertIn("No incident evidence", response.json()["reason"])
-        investigate.assert_not_called()
-        self.assertEqual(self.jobs, {})
+        self.assertEqual(investigate.await_args.kwargs["issues"], [])
+        self.assertEqual(investigate.await_args.kwargs["events"], [])
+
+    def test_events_retain_the_newest_first_slice(self):
+        count = reader_on_demand.MAX_EVENTS + 1
+        _write_json(self.events_path, [
+            {"event_id": f"n-{index}", "observed_at": f"{DATE}T12:00:00+00:00"}
+            for index in range(count)
+        ])
+
+        events = reader_on_demand._events_for(DATE)
+
+        self.assertEqual(len(events), reader_on_demand.MAX_EVENTS)
+        self.assertEqual(events[0]["event_id"], "n-0")
+        self.assertEqual(events[-1]["event_id"], f"n-{reader_on_demand.MAX_EVENTS - 1}")
+        self.assertNotIn(f"n-{reader_on_demand.MAX_EVENTS}", [e["event_id"] for e in events])
+
+    def test_story_only_eligibility_builds_evidence_from_article_text(self):
+        self._write_archive(issues=[])
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                response = self._start(client)
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(self._poll(client).json()["status"], "complete")
+
+        article = investigate.await_args.kwargs["article"]
+        packet = investigations.build_evidence({
+            "headline": article["headline"],
+            "blurb": article["blurb"],
+            "section": article["section"],
+        }, [], [], [])
+        self.assertEqual(packet["story"]["headline"], ARTICLE["headline"])
+        self.assertEqual(packet["story"]["blurb"], ARTICLE["blurb"])
+        self.assertEqual(packet["observations"], [])
 
     def test_routine_marker_stays_ineligible_even_with_events(self):
         article = {"headline": "Tdarr Update Available",
