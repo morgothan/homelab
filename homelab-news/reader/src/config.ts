@@ -1,6 +1,6 @@
 /** Publication identity and mount-aware link helpers shared by every view. */
 
-/** Masthead name; matches the classic HTML pages' `config.SITE_NAME`. */
+/** Masthead name; matches the server-side `config.SITE_NAME` default. */
 export const SITE_NAME = "The Sketchy As Fuckistan Times";
 
 /** Tagline under the masthead. */
@@ -22,7 +22,7 @@ export function navHref(path: string, base: string = BASE): string {
   return tail ? `${root}/${tail}` : `${root}/`;
 }
 
-/** Ordered primary nav; labels match the classic HTML nav bar. */
+/** Ordered primary nav; labels follow the newspaper nav order. */
 export const NAV_ITEMS = [
   { label: "Front Page", path: "/" },
   { label: "Current Events", path: "/current" },

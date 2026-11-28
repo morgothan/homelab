@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import trend_intelligence
-import web
 
 
 class TrendIntelligenceTests(unittest.TestCase):
@@ -154,29 +153,6 @@ class TrendIntelligenceTests(unittest.TestCase):
         self.assertFalse(result)
         self.assertEqual(persisted["reflection_status"], "pending")
         self.assertEqual(persisted["archive_range"]["editions"], 1)
-
-    def test_renderer_escapes_reflection_and_links_only_validated_dates(self):
-        html = web.render_trend_intelligence({
-            "generated_at": "2026-08-24T12:00:00+00:00",
-            "archive_range": {"editions": 10},
-            "overview": "Stable <script>alert(1)</script>",
-            "measurements": {"7d": {}, "30d": {}, "90d": {}},
-            "findings": [{
-                "title": "Storage & backups",
-                "summary": "Improving <b>steadily</b>",
-                "window": "30d",
-                "direction": "improving",
-                "confidence": "medium",
-                "evidence_dates": ["2026-08-20"],
-            }],
-            "watchlist": ["Watch <img src=x onerror=alert(1)>"]
-        })
-
-        self.assertNotIn("<script>", html)
-        self.assertNotIn("<img", html)
-        self.assertIn("Stable &lt;script&gt;", html)
-        self.assertIn("Storage &amp; backups", html)
-        self.assertIn('href="/classic/archive/2026-08-20"', html)
 
 
 if __name__ == "__main__":

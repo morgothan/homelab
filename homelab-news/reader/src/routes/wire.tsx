@@ -34,7 +34,7 @@ function groupArticles(articles: Article[]): SectionGroup[] {
   return groups;
 }
 
-/** "2026-11-27 10:30 UTC", matching the classic wire masthead. */
+/** "2026-11-27 10:30 UTC", as shown in the wire masthead. */
 function checkedAtText(checkedAt: string): string {
   return checkedAt ? `${checkedAt.slice(0, 16).replace("T", " ")} UTC` : "";
 }

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import updates
-from templates import _SOURCE_HOWTO
+from reader_ops import _SOURCE_HOWTO
 
 _HEAD = "3529ba92"
 _UPSTREAM = "fbbc97132cd004237d9887b8d3185896efaedc5c"

@@ -5,7 +5,7 @@ import BanRow from "../components/BanRow";
 import AsnPanels from "../components/AsnPanels";
 import Sentinel from "../components/Sentinel";
 
-/** The blotter refreshes on the classic 60 s cache cadence. */
+/** The blotter refreshes on the server's 60 s cache cadence. */
 const REFRESH_INTERVAL_MS = 60_000;
 
 /** CrowdSec rows fetched per sentinel page. */

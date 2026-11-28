@@ -1,8 +1,8 @@
 """Shared Police Blotter source cache.
 
 ``check_fail2ban_bans`` reads up to 60 MB of Traefik access log and queries the
-CrowdSec LAPI on every call. Both the classic ``/api/bans`` endpoints and the
-reader blotter render the same data, so they share one short-lived cache here
+CrowdSec LAPI on every call. The reader blotter endpoints
+render the same data, so they share one short-lived cache here
 instead of running duplicate access-log scans per page load.
 """
 

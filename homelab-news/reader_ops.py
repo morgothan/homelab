@@ -2,7 +2,7 @@
 
 Wire desk, Police Blotter, entertainment, trends, service ledger and investigation
 desk endpoints for the reader SPA. Everything here is read-only and redacted at
-load time; the classic HTML pages in ``web`` keep their own rendering.
+load time.
 
 This module deliberately does not import ``web``: web includes this router, so
 importing it back would be circular.
@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from config import (
-    EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE,
+    LOCAL, EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE,
     LIBRARY_SCAN_FILE, PERIODIC_FILE, RECENT_MEDIA_FILE, REFRESH_INTERVAL, ROLLING_FILE,
     TREND_INTELLIGENCE_FILE, UPDATES_FILE,
 )
@@ -25,10 +25,68 @@ import media
 from reader_common import cache_headers, clamp, load_redacted, offset as _offset_value, record_date, text
 from reader import project_edition
 from security import check_asn_blocks, schedule_enrichment, _suggest_asn_blocks
-from templates import update_howto
 from blotter import get_blotter
 
 router = APIRouter(prefix="/api/reader")
+
+
+# Per-host mapping for Docker-based updates: label (as reported by _check_host) -> FQDN
+# running this repo's dc.sh wrapper. Hosts not listed here aren't managed by this repo.
+_DC_SH_HOSTS = {
+    "local": f"traefik.{LOCAL}",
+    "spark": f"spark.{LOCAL}",
+}
+
+# Non-Docker update sources (see updates.py check_* functions) -> how to actually apply them.
+_SOURCE_HOWTO = {
+    "Proxmox VE":      "SSH to the Proxmox host: apt update && apt upgrade -y "
+                        "(hypervisor — do this in a maintenance window)",
+    "Primary DNS":     "AdGuard Home UI → Settings → General → Check for updates (self-updates in place)",
+    "Secondary DNS":   "Proxmox LXC 110: pct exec 110 -- /opt/AdGuardHome/AdGuardHome -s update",
+    "Kids DNS":        "AdGuard Home UI → Settings → General → Check for updates (self-updates in place)",
+    "Jellyfin":        "Jellyfin Dashboard → General → Check for updates (not managed by this repo)",
+    "TrueNAS Apps":    'TrueNAS UI → Apps → Update, or over SSH: midclt call app.upgrade \'["<app>"]\'',
+    "TrueNAS Scale":   "TrueNAS UI → System → Update (reboots the NAS), or: midclt call update.update",
+    "Home Assistant":  "HA UI → Settings → System → Updates → Update",
+    "Beszel":          "SSH to the Beszel host: docker compose pull beszel && docker compose up -d beszel",
+    "TensorFold TP2":  f"TensorFold TP2 is built from source on the spark cluster "
+                        f"(systemd: tensorfold-tp2 on spark1, engine from bertholomus/TensorFold, "
+                        f"kit from the recipe repo, model deepseek-v4.1-flash). Engine update: in "
+                        f"~tf1017/engine, fetch and check out the newer branch commit, re-apply "
+                        f"patches/000{{1-3}}.patch (git am), rebuild with prep-build.sh, rsync "
+                        f"engine-bin to spark2, then sudo systemctl restart tensorfold-tp2. Kit update: "
+                        f"bump --branch in prep-assemble.sh, re-run prep-assemble.sh, and verify with "
+                        f"tools/verify_kit.sh on both nodes. Rollback to vLLM: "
+                        f"sudo systemctl disable --now tensorfold-tp2 && "
+                        f"sudo systemctl enable --now sparkrun-deepseek.",
+    "vLLM":            f"Distributed vLLM is the spark cluster's rollback path "
+                        f"(systemd: sparkrun-deepseek on spark1, recipe @spark-arena/c236b076..., "
+                        f"model deepseek-v4-flash-0731). Update the sparkrun CLI: SSH to spark.{LOCAL} "
+                        f"(and the docker host): sparkrun setup update. Swap the vLLM build / model: "
+                        f"pick a newer recipe (sparkrun search / sparkrun show @spark-arena/<id>), then "
+                        f"sparkrun export systemd <recipe> --cluster <spark-cluster> --port 8000 "
+                        f"--served-model-name <name> --service-name sparkrun-deepseek --install, and "
+                        f"sudo systemctl restart sparkrun-deepseek. Return to TensorFold: "
+                        f"sudo systemctl disable --now sparkrun-deepseek && "
+                        f"sudo systemctl enable --now tensorfold-tp2.",
+    "DGX Spark":       f"SSH to spark.{LOCAL}: sudo apt update && sudo apt upgrade "
+                        "(NVIDIA driver/CUDA packages — review before rebooting)",
+    "Traefik Plugins": "Bump the version: field for the plugin in traefik/traefik.yml, "
+                        "then: ./dc.sh restart traefik",
+}
+
+
+def update_howto(*, container: str = "", host: str = "", source_label: str = "") -> str:
+    """Tooltip text explaining how to actually apply a given update."""
+    if source_label:
+        return _SOURCE_HOWTO.get(
+            source_label,
+            f"Update via {source_label}'s own admin UI/CLI — not orchestrated by this repo.",
+        )
+    fqdn = _DC_SH_HOSTS.get(host)
+    if fqdn:
+        return f"On {fqdn}: ./dc.sh pull {container} && ./dc.sh up -d {container}"
+    return f"SSH to {host} and update via its own docker workflow — not part of this repo's compose stack."
 
 
 SERVICE_LIMIT_MAX = 500
@@ -177,7 +235,7 @@ def wire():
 
 @router.get("/blotter")
 async def blotter(offset: int = 0, limit: int = 50):
-    """Return the Police Blotter as structured data, sharing the classic 60 s cache."""
+    """Return the Police Blotter as structured data, sharing a 60 s cache."""
     bans, probes = await get_blotter()
     offset = _offset_value(offset)
     limit = clamp(limit, 1, CS_PAGE_MAX)
@@ -196,7 +254,7 @@ async def blotter(offset: int = 0, limit: int = 50):
         for ip in intel_ips
     }
 
-    # Match the classic endpoint: enrich every ban, but only touch AbuseIPDB for
+    # Enrich every ban, but only touch AbuseIPDB for
     # IPs that actually connected (CF-fail2ban bans), never preemptive CrowdSec rows.
     schedule_enrichment(
         [ban["ip"] for ban in bans if ban.get("ip")],

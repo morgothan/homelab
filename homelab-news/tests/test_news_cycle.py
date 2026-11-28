@@ -16,7 +16,6 @@ import llm
 import daily
 from homelab_news.newsroom.coverage import build_operational_alerts_article, select_news_issues
 from security import _fetch_loki_complete
-from templates import masthead_rolling, masthead_today
 
 
 class _LokiResponse:
@@ -354,13 +353,6 @@ class NewsCyclePersistenceTests(unittest.TestCase):
             self.assertTrue(result["loki_collection"]["collection_complete"])
             self.assertNotIn("generation_error", result)
             self.assertNotEqual(result["built_at"], "2026-08-14T12:00:00+00:00")
-
-    def test_stale_notice_is_rendered_in_timestamp_area(self):
-        today = masthead_today("2026-08-14 12:00 UTC", stale=True)
-        rolling = masthead_rolling("2026-08-14 12:00 UTC", stale=True)
-        for masthead in (today, rolling):
-            self.assertIn("Generated 2026-08-14 12:00 UTC", masthead)
-            self.assertIn("Update failed; showing last successful edition", masthead)
 
     def test_disabled_features_do_not_call_optional_collectors(self):
         names = (

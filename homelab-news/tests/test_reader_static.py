@@ -89,16 +89,29 @@ class ReaderStaticTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertNotEqual(response.text, SHELL)
 
-    def test_unknown_classic_path_is_not_masked_by_shell(self):
-        response = self.client.get("/classic/does-not-exist")
-        self.assertEqual(response.status_code, 404)
-        self.assertNotEqual(response.text, SHELL)
+    def test_classic_paths_redirect_to_reader(self):
+        for path, status, expected in (
+            ("/classic", 308, "/"),
+            ("/classic/archive/2026-11-01", 308, "/archive/2026-11-01"),
+            ("/classic/search?q=kopia", 308, "/search?q=kopia"),
+            ("/classic/detailed", 301, "/current"),
+            ("/detailed", 301, "/current"),
+        ):
+            with self.subTest(path=path):
+                response = self.client.get(path, follow_redirects=False)
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.headers["location"], expected)
 
-    def test_classic_routes_win_over_the_shell(self):
-        response = self.client.get("/classic/blotter")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn('class="np-nav"', response.text)
-        self.assertNotEqual(response.text, SHELL)
+    def test_classic_redirect_stays_onsite(self):
+        for path in ("/classic//evil.example", "/classic/%5Cevil.example"):
+            with self.subTest(path=path):
+                response = self.client.get(path, follow_redirects=False)
+                location = response.headers["location"]
+                self.assertTrue(location.startswith("/"))
+                self.assertNotIn(location[1:2], ("/", "\\"))
+
+    def test_classic_api_removed(self):
+        self.assertEqual(self.client.get("/api/bans").status_code, 404)
 
     def test_legacy_reader_paths_redirect_to_root(self):
         response = self.client.get("/reader", follow_redirects=False)

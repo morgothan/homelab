@@ -30,12 +30,13 @@ purpose.
 - `reader_api.py` owns the JSON endpoints that serve the feed index (meta, feed,
   archive day, search). `reader_ops.py` owns the live operational endpoints
   (current, wire, blotter, entertainment, trends, services, investigations).
-  Both mount under `/api/reader`.
+  Both mount under `/api/reader`. `reader_common.py` holds the helpers they share
+  (redacted JSON loads, paging clamps, cache headers).
 - `reader/` is the solid-js client. It is built separately by Vite, never imported
   by Python, and its generated `dist` and `node_modules` stay out of git and the
   Python image.
-- `lib.py` remains a compatibility facade for integrations, inference, security,
-  and rendering while those areas are extracted incrementally. New foundational
+- `lib.py` remains a compatibility facade for integrations, inference, and
+  security while those areas are extracted incrementally. New foundational
   code must not be added to it.
 - Worker files contain orchestration, not reusable implementation.
 
@@ -108,6 +109,6 @@ docker run --rm --name lab-monitor-test -p 8080:8080 \
 ```
 
 Check `/` returns the shell, `/assets/{hashed asset}` is cacheable, `/api/reader/meta`
-and `/api/reader/feed?limit=2` respond, `/classic` renders, and `/api/nope` and
-`/classic/nope` still return 404 rather than the shell. Also validate the Compose
+and `/api/reader/feed?limit=2` respond, and `/api/nope` still returns 404 rather
+than the shell. Also validate the Compose
 model with `./dc.sh config --quiet`.

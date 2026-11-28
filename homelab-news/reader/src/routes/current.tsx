@@ -12,7 +12,7 @@ function refreshMillis(response: CurrentResponse): number {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : FALLBACK_INTERVAL_MS;
 }
 
-/** "2026-11-27 12:00 UTC", matching the classic rolling masthead. */
+/** "2026-11-27 12:00 UTC", as shown in the rolling masthead. */
 function builtAtText(builtAt: string): string {
   return builtAt ? `${builtAt.slice(0, 16).replace("T", " ")} UTC` : "";
 }

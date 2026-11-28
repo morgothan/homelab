@@ -4,7 +4,7 @@ import Header from "./Header";
 import { navHref, SITE_NAME } from "../config";
 import { readFileSync } from "node:fs";
 
-// The nav contract shared with the classic HTML pages; every entry must be a
+// The nav contract for the primary nav; every entry must be a
 // base-aware internal link so the same component works at /reader/ and later at /.
 const NAV = [
   ["Front Page", "/"],

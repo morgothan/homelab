@@ -1,7 +1,7 @@
 """Shared orchestration for the homelab newspaper.
 
 Historically this was a 4,500-line god module. The cohesive domains have been
-extracted into focused modules (``templates``, ``security``, ``containers``,
+extracted into focused modules (``security``, ``containers``,
 ``media``, ``llm``, ``hindsight``), and the infrastructure/Prometheus collectors
 now live in ``homelab_news.collectors.monitoring``. What remains in this file is
 the edition orchestration: ``run_news_cycle``, ``generate_newspaper``, and

@@ -16,7 +16,7 @@ function additionHref(href: string): string {
   return /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//") ? href : navHref(href);
 }
 
-/** "S01E02", padded like the classic library report. */
+/** "S01E02", zero-padded. */
 function episodeLabel(season: number, episode: number): string {
   return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
 }

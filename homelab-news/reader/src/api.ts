@@ -361,7 +361,7 @@ async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T;
 }
 
-/** Publication name and ordered sections shared with the classic pages. */
+/** Publication name and ordered sections from the server config. */
 export function fetchMeta(signal?: AbortSignal): Promise<ReaderMeta> {
   return getJSON<ReaderMeta>("/meta", signal);
 }

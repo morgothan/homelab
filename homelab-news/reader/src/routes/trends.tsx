@@ -12,7 +12,7 @@ import { createLiveResource } from "../live";
 /** The trend desk rebuilds its snapshot once an hour. */
 const REFRESH_INTERVAL_MS = 3_600_000;
 
-/** Measurement windows, ordered like the classic trends page. */
+/** Measurement windows, shortest first. */
 const WINDOWS = ["7d", "30d", "90d"] as const;
 
 const PERIODIC_SECTIONS = [
@@ -21,7 +21,7 @@ const PERIODIC_SECTIONS = [
   { key: "weekly", title: "Weekly Digests", empty: "No weekly digests yet." },
 ] as const;
 
-/** "2026-11-27 00:00 UTC", matching the classic trend masthead. */
+/** "2026-11-27 00:00 UTC", as shown in the trend masthead. */
 function generatedLabel(generatedAt: string): string {
   return generatedAt ? `${generatedAt.slice(0, 16).replace("T", " ")} UTC` : "unknown time";
 }

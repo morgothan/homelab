@@ -2,7 +2,7 @@
 
 A self-hosted operations digest that presents homelab activity as a newspaper. It gathers container state, logs, metrics, backup status, security events, media activity, and software updates, then uses an OpenAI-compatible local LLM endpoint to generate concise articles and trend reports.
 
-The web front end is a Solid 2.0 client-only reader served by FastAPI at `/`. The server-rendered newspaper pages remain available under `/classic` as a fallback, and the JSON reader APIs live under `/api/reader`. The workers and their schedules are unchanged.
+The web front end is a Solid 2.0 client-only reader served by FastAPI at `/`. The JSON reader APIs live under `/api/reader`. The workers and their schedules are unchanged.
 
 ## Feature configuration
 
@@ -48,11 +48,11 @@ The Solid reader owns the root routes; each page is a client route that fetches 
 | **Investigation report** | `/investigations/{id}` | One Investigation Desk report | Persisted per investigation |
 | **Story investigation** | `/investigate/{article_id}?date=…` | Starts or joins a reader-requested, read-only investigation for one story; polls status and renders the report | On demand; cached per article |
 
-Any other top-level path returns the client shell; `/api/*`, `/classic/*`, and `/assets/*` are reserved for their own handlers, and `/reader/*` is reserved for redirects to root paths.
+Any other top-level path returns the client shell; `/api/*`, `/classic/*`, and `/assets/*` are reserved for their own handlers, and `/reader/*` and `/classic/*` are reserved for redirects to root paths.
 
-### Classic fallback
+### Retired paths
 
-The server-rendered newspaper is still served under `/classic` for comparison and rollback: `/classic` (front page), `/classic/current`, `/classic/wire`, `/classic/blotter`, `/classic/entertainment`, `/classic/archive`, `/classic/archive/{date}`, `/classic/investigations`, `/classic/trends`, `/classic/search`, `/classic/services`, and `/classic/service/{name}`. Old links redirect: `/detailed` and `/classic/detailed` to `/classic/current` (301), and the retired `/reader/*` mount to the matching root path (308).
+The server-rendered `/classic/*` pages are retired: every `/classic/{path}` redirects (308) to `/{path}` with its query string, `/classic` goes to `/`, and `/detailed` and `/classic/detailed` go to `/current` (301). The old `/reader/*` mount redirects to the matching root path (308).
 
 ### Reader APIs
 
@@ -65,7 +65,7 @@ The server-rendered newspaper is still served under `/classic` for comparison an
 | `GET /api/reader/search?q=…&limit=N` | Matches from today, Current Events, and the archive | Default 25, max 50 |
 | `GET /api/reader/current` | Current Events edition plus refresh cadence | Serves the rolling edition |
 | `GET /api/reader/wire` | Wire bulletin with source and image-update rows | Reads the redacted intel/update snapshots |
-| `GET /api/reader/blotter?offset=0&limit=N` | Edge bans, paged CrowdSec bans, probes, IP intel, and ASN suggestions | Shares the classic 60-second blotter cache; limit max 100 |
+| `GET /api/reader/blotter?offset=0&limit=N` | Edge bans, paged CrowdSec bans, probes, IP intel, and ASN suggestions | Shares a 60-second blotter cache; limit max 100 |
 | `GET /api/reader/entertainment` | Seven-day media additions and the library scan snapshot | Cached 5 minutes |
 | `GET /api/reader/trends` | Trend intelligence and periodic reports | Cached 5 minutes |
 | `GET /api/reader/services` | Known services ordered by event count | Cached 5 minutes |
@@ -101,7 +101,7 @@ Generated articles use newspaper-style sections such as **City Hall**, **Public 
 
 ### Appearance
 
-The reader follows an NYT-inspired broadsheet layout: a blackletter **Chomsky** masthead (SIL Open Font License, bundled at `reader/src/assets/fonts/Chomsky.otf`), **Playfair Display** headlines from the `@fontsource/playfair-display` package (also OFL), and Georgia for body copy. The classic HTML masthead and document title use `config.SITE_NAME`; the Solid client's masthead and document title are the literal `The Sketchy As Fuckistan Times` in `reader/src/config.ts`, and `/api/reader/meta` reports `SITE_NAME`.
+The reader follows an NYT-inspired broadsheet layout: a blackletter **Chomsky** masthead (SIL Open Font License, bundled at `reader/src/assets/fonts/Chomsky.otf`), **Playfair Display** headlines from the `@fontsource/playfair-display` package (also OFL), and Georgia for body copy. The Solid client's masthead and document title are the literal `The Sketchy As Fuckistan Times` in `reader/src/config.ts`, and `/api/reader/meta` reports `SITE_NAME`.
 
 ## Architecture
 
@@ -109,7 +109,7 @@ A single container runs a FastAPI web server and background workers under Superv
 
 | Program | Role | Schedule |
 |---------|------|----------|
-| `web` | Serves the reader shell, `/assets`, `/api/reader`, health, webhooks, and the `/classic` pages | Continuous |
+| `web` | Serves the reader shell, `/assets`, `/api/reader`, health, webhooks, and the `/classic` redirects | Continuous |
 | `today` | Builds the current-day front page | `UPDATE_INTERVAL` |
 | `rolling` | Builds the rolling Current Events report | `REFRESH_INTERVAL` |
 | `daily` | Copies the last successful edition into the archive | Daily at 00:01 local time |
@@ -121,7 +121,7 @@ The news workers collect and persist raw observations before calling the LLM. Du
 
 ### Reader client
 
-The Dockerfile is multi-stage. A `node:24-alpine` stage installs `homelab-news/reader`, runs the Vite/Solid build, and copies the client output (`dist/client`) to `/reader-static` in the final Python image. `READER_BASE` is baked into asset URLs at build time: the Dockerfile defaults to `/` for the live root mount, while `/reader/` previewed the app behind the retired mount. The final image contains no Node runtime. FastAPI serves the shell at `/` with `no-cache`, mounts `/assets` as year-long immutable files, and returns the shell for client routes while leaving API and classic 404s intact. The retired `/reader/*` mount redirects to root paths, so an unknown `/reader/` target ends at the shell after the redirect.
+The Dockerfile is multi-stage. A `node:24-alpine` stage installs `homelab-news/reader`, runs the Vite/Solid build, and copies the client output (`dist/client`) to `/reader-static` in the final Python image. `READER_BASE` is baked into asset URLs at build time: the Dockerfile defaults to `/` for the live root mount, while `/reader/` previewed the app behind the retired mount. The final image contains no Node runtime. FastAPI serves the shell at `/` with `no-cache`, mounts `/assets` as year-long immutable files, and returns the shell for client routes while leaving API 404s intact. The retired `/reader/*` mount redirects to root paths, so an unknown `/reader/` target ends at the shell after the redirect.
 
 The frontend needs Node 24: `solid-js` 2.0 requires a newer engine than the host's Node 20.19. See `DEVELOPMENT.md` for the container-based test and build commands. Generated `reader/dist` and `reader/node_modules` are both gitignored and dockerignored.
 
@@ -201,7 +201,7 @@ All configuration is supplied through environment variables. Values containing c
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SITE_NAME` | Publication name used by the classic HTML masthead and document title, and reported by `/api/reader/meta`; the Solid client masthead is a literal in `reader/src/config.ts` | `The Sketchy As Fuckistan Times` |
+| `SITE_NAME` | Publication name reported by `/api/reader/meta`; the Solid client masthead is a literal in `reader/src/config.ts` | `The Sketchy As Fuckistan Times` |
 | `DATA_DIR` | Persistent state directory | `/data` |
 | `READER_STATIC_DIR` | Directory holding the built Solid reader (shell and hashed assets) | `/reader-static` |
 | `VLLM_URL` | Base URL of the OpenAI-compatible inference endpoint (served by vLLM or TensorFold) | Empty |

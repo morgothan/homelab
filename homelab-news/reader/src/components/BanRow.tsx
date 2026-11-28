@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 import type { Ban, Intel } from "../api";
 
-/** Ordinal suffix for offense counts, matching the classic page. */
+/** Ordinal suffix for offense counts, e.g. 1st, 2nd, 3rd. */
 function ordinal(count: number): string {
   const suffixes = ["th", "st", "nd", "rd"];
   const value = count % 100;

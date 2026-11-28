@@ -1,6 +1,6 @@
 """Read-only news reader API.
 
-Serves the SPA and classic pages from the pre-built reader feed index. Feed and
+Serves the SPA from the pre-built reader feed index. Feed and
 archive requests never open per-day archive files; the feed file is the single
 source for published editions. Search is the only endpoint that needs the
 archive directory, because its FTS index is built from article text there.

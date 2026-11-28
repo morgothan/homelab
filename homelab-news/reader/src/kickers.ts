@@ -1,4 +1,4 @@
-/** Classic section kicker cycles, shared by edition and wire article blocks. */
+/** Section kicker cycles, shared by edition and wire article blocks. */
 
 /** Kicker cycles per section (mirrors templates.py). */
 const SECTION_KICKERS: Record<string, string[]> = {

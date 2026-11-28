@@ -19,7 +19,7 @@ import blotter as blotter_module
 import investigations
 import reader_ops
 import storage
-from templates import update_howto
+from reader_ops import update_howto
 
 
 def _write_json(path, data):
@@ -412,7 +412,7 @@ class BlotterTests(ReaderOpsTestCase):
         self.assertEqual(body["cs"][0]["source"], "crowdsec")
         self.assertEqual(body["cs"][0]["cs_origin"], "crowdsec")
 
-    def test_blotter_schedules_enrichment_like_classic_bans(self):
+    def test_blotter_schedules_enrichment_for_every_ban(self):
         self._fixture()
 
         self.client.get("/api/reader/blotter")
@@ -435,22 +435,6 @@ class BlotterTests(ReaderOpsTestCase):
         self.addCleanup(patcher.stop)
 
         self.assertEqual(self.client.get("/api/reader/blotter").status_code, 200)
-
-        import web
-
-        async def no_enrich(ips, abuse_only_ips=None):
-            return {}
-
-        for module, attribute, value in (
-            (web, "schedule_enrichment", lambda ips, abuse_only_ips=None: False),
-            (web, "_suggest_asn_blocks", lambda bans: []),
-            (web, "check_asn_blocks", lambda: []),
-        ):
-            patcher = patch.object(module, attribute, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        response = TestClient(web.app).get("/api/bans")
-        self.assertEqual(response.status_code, 200)
 
 
 class EntertainmentTests(ReaderOpsTestCase):
@@ -870,59 +854,6 @@ class InvestigationLookupTests(ReaderOpsTestCase):
         investigations.find_investigation_by_incident_key("key-a")
 
         self.assertEqual(len(loads), 1)
-
-
-class ClassicBansTests(ReaderOpsTestCase):
-    """The shared cache refactor must not change the classic ban endpoints."""
-
-    def _warm(self):
-        bans = [_cf_ban("203.0.113.10", 9), _cs_ban("198.51.100.20"),
-                _cs_ban("198.51.100.21")]
-        blotter_module._cache = (bans, [], time.monotonic())
-
-        async def fail():
-            raise AssertionError("warm cache must not scan the access log")
-
-        async def no_enrich(ips, abuse_only_ips=None):
-            return {}
-
-        import web
-        for module, attribute, value in (
-            (blotter_module, "check_fail2ban_bans", fail),
-            (web, "schedule_enrichment", lambda ips, abuse_only_ips=None: False),
-            (web, "_suggest_asn_blocks", lambda rows: []),
-            (web, "check_asn_blocks", lambda: []),
-        ):
-            patcher = patch.object(module, attribute, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        return TestClient(web.app)
-
-    def test_api_bans_still_returns_html_ban_rows(self):
-        client = self._warm()
-
-        response = client.get("/api/bans")
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(set(body), {"cf", "cs", "cs_total", "asn_blocks_html",
-                                     "asn_suggestions_html"})
-        self.assertEqual(body["cs_total"], 2)
-        self.assertEqual(len(body["cf"]), 1)
-        self.assertIn("np-blotter-item", body["cf"][0])
-        self.assertIn("203.0.113.10", body["cf"][0])
-
-    def test_api_cs_bans_still_pages_html_rows(self):
-        client = self._warm()
-
-        response = client.get("/api/cs-bans", params={"offset": 1})
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["total"], 2)
-        self.assertEqual(body["has_more"], False)
-        self.assertEqual(len(body["rows"]), 1)
-        self.assertIn("198.51.100.21", body["rows"][0])
 
 
 class WiringTests(ReaderOpsTestCase):

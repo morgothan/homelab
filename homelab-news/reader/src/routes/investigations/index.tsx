@@ -19,7 +19,7 @@ function countLabel(count: number, singular: string): string {
   return `${count} ${count === 1 ? singular : `${singular}s`}`;
 }
 
-/** "2026-11-27 12:34 UTC", matching the classic investigation rows. */
+/** "2026-11-27 12:34 UTC", as shown on investigation rows. */
 function investigatedLabel(investigatedAt: string): string {
   return investigatedAt ? `${investigatedAt.slice(0, 16).replace("T", " ")} UTC` : "";
 }

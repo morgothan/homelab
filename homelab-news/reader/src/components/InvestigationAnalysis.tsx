@@ -2,7 +2,7 @@ import { For, Show } from "solid-js";
 import type { InvestigationReport } from "../api";
 import { navHref } from "../config";
 
-/** "2026-11-27 12:34 UTC", matching the classic investigation rows. */
+/** "2026-11-27 12:34 UTC", as shown on investigation rows. */
 function investigatedLabel(investigatedAt: string): string {
   return investigatedAt ? `${investigatedAt.slice(0, 16).replace("T", " ")} UTC` : "";
 }

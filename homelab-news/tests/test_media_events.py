@@ -15,7 +15,6 @@ import lib
 import media
 import web
 import webhooks
-from templates import render_articles_html, render_recent_media_html
 
 
 class MediaEventTests(unittest.TestCase):
@@ -245,34 +244,6 @@ class MediaEventTests(unittest.TestCase):
         self.assertIn("Example Movie (2026)", article["blurb"])
         self.assertNotIn("Shōgun S01E01", article["blurb"])
 
-        html = render_articles_html([article])
-        self.assertIn('<ul class="np-media-additions">', html)
-        self.assertIn("<li>2 new episodes of Shōgun</li>", html)
-        self.assertIn("<li>Example Movie (2026)</li>", html)
-
-    def test_entertainment_list_does_not_group_episode_titles(self):
-        events = [
-            {"event": "Episode Download Imported", "subject": "Shōgun S01E01 — Anjin",
-             "lookup_title": "Shōgun", "media": {"mediaType": "episode"}},
-            {"event": "Episode Download Imported", "subject": "Shōgun S01E02 — Servants",
-             "lookup_title": "Shōgun", "media": {"mediaType": "episode"}},
-        ]
-
-        html = render_recent_media_html(events)
-
-        self.assertIn("Shōgun S01E01", html)
-        self.assertIn("Shōgun S01E02", html)
-        self.assertNotIn("2 new episodes", html)
-
-    def test_library_card_is_not_promoted_to_lead_story(self):
-        article = media.build_library_additions_article([
-            {"notification_type": "MEDIA_AVAILABLE", "subject": "Example Movie (2026)"},
-        ])
-        html = render_articles_html([article])
-        self.assertIn("Arts &amp; Entertainment", html)
-        self.assertIn("1 New Library Addition", html)
-        self.assertNotIn("Lead Story", html)
-
     def test_library_card_is_first_in_arts_and_entertainment(self):
         articles = [
             {"headline": "City", "blurb": "Status", "section": "City Hall"},
@@ -289,33 +260,6 @@ class MediaEventTests(unittest.TestCase):
         arts = [a for a in merged if a["section"] == "Arts & Entertainment"]
         self.assertEqual(arts[0]["source"], "seerr-library-additions")
         self.assertEqual(arts[1]["headline"], "Review")
-
-    def test_entertainment_page_starts_with_seven_day_media_list(self):
-        now = datetime.now(timezone.utc)
-        events = [
-            {"received_at": (now - timedelta(days=1)).isoformat(),
-             "notification_type": "MEDIA_AVAILABLE", "subject": "Recent Movie (2026)"},
-            {"received_at": (now - timedelta(days=8)).isoformat(),
-             "notification_type": "MEDIA_AVAILABLE", "subject": "Old Movie (2025)"},
-        ]
-        with tempfile.TemporaryDirectory() as tmp:
-            recent_path = os.path.join(tmp, "recent_media.json")
-            scan_path = os.path.join(tmp, "library_scan.json")
-            with open(recent_path, "w") as f:
-                json.dump({"refreshed_at": now.isoformat(),
-                           "media_events": events[:1], "media_links": {}}, f)
-            with patch.object(web, "RECENT_MEDIA_FILE", recent_path), \
-                 patch.object(web, "LIBRARY_SCAN_FILE", scan_path), \
-                 patch.object(web, "fetch_recent_media", create=True) as fetch:
-                response = TestClient(web.app).get("/classic/entertainment")
-
-        self.assertEqual(response.status_code, 200)
-        html = response.text
-        self.assertIn("Recent Movie (2026)", html)
-        self.assertNotIn("Old Movie (2025)", html)
-        fetch.assert_not_called()
-        self.assertLess(html.index("New Media &mdash; Past 7 Days"),
-                        html.index("Media Library Report"))
 
     def test_media_refresh_persists_events_and_links(self):
         now = datetime.now(timezone.utc)
@@ -337,15 +281,6 @@ class MediaEventTests(unittest.TestCase):
     def test_media_worker_waits_until_next_hour(self):
         now = datetime(2026, 8, 24, 14, 37, 20, tzinfo=timezone.utc)
         self.assertEqual(media.seconds_until_next_hour(now), 1360)
-
-    def test_recent_media_title_links_to_jellyfin_when_resolved(self):
-        events = [{"notification_type": "MEDIA_AVAILABLE", "subject": "A & B (2026)"}]
-        url = "https://jellyfin.example/web/#/details?id=item&serverId=server"
-
-        html = render_recent_media_html(events, {"A & B (2026)": url})
-
-        self.assertIn('href="https://jellyfin.example/web/#/details?id=item&amp;serverId=server"', html)
-        self.assertIn("A &amp; B (2026)</a>", html)
 
 
 if __name__ == "__main__":

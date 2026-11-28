@@ -38,12 +38,12 @@ function severityBadge(severity: string): { label: string; tone: string } {
   };
 }
 
-/** "2026-11-27 12:00 UTC", matching the classic ledger rows. */
+/** "2026-11-27 12:00 UTC", as shown on ledger rows. */
 function observedLabel(observedAt: string): string {
   return observedAt ? `${observedAt.slice(0, 16).replace("T", " ")} UTC` : "";
 }
 
-/** `k=v` pairs with empty values dropped, bounded like the classic row detail. */
+/** `k=v` pairs with empty values dropped, bounded for row detail. */
 function attributeSummary(attributes: Record<string, unknown>): string {
   return Object.entries(attributes)
     .filter(([, value]) => value !== null && value !== undefined && value !== "")
