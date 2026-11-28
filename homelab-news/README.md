@@ -46,6 +46,7 @@ The Solid reader owns the root routes; each page is a client route that fetches 
 | **Search** | `/search` | Full-text search over article headlines/blurbs across today, Current Events, and the archive | Live query |
 | **Investigations** | `/investigations` | Durable Investigation Desk reports, grouped by recurring condition | Persisted per investigation |
 | **Investigation report** | `/investigations/{id}` | One Investigation Desk report | Persisted per investigation |
+| **Story investigation** | `/investigate/{article_id}?date=…` | Starts or joins a reader-requested, read-only investigation for one story; polls status and renders the report | On demand; cached per article |
 
 Any other top-level path returns the client shell; `/api/*`, `/classic/*`, and `/assets/*` are reserved for their own handlers, and `/reader/*` is reserved for redirects to root paths.
 
@@ -72,6 +73,8 @@ The server-rendered newspaper is still served under `/classic` for comparison an
 | `GET /api/reader/investigations?offset=0&limit=N` | Investigation groups with bounded leader summaries | Default 20, max 50; cached 5 minutes |
 | `GET /api/reader/investigations/group/{id}?offset=0&limit=N` | Paged full reports for one group | Default 50, max 100 |
 | `GET /api/reader/investigations/{report_id}` | One archived report | Cached 5 minutes |
+| `POST /api/reader/investigations/start` | Start or join a story investigation (`{article_id, date}`) | 202 queued/running, 200 complete/ineligible, 429 busy; one active investigation at a time |
+| `GET /api/reader/investigations/status/{article_id}?date=…` | Poll a story investigation | Registry, then cached archive, then missing |
 
 Archive endpoints read only the feed index, and feed endpoints never read the raw per-day archive files: the daily worker projects each archived edition into `reader_feed.json`, so browsing history costs one small index read rather than parsing a 20 MB investigation archive. The feed additionally projects the live `today.json` edition, replacing any archived copy of that date.
 
@@ -84,6 +87,15 @@ log condition already investigated within `INCIDENT_REINVESTIGATE_HOURS` (defaul
 168 hours) reuses that analysis, so a differently worded headline for the same
 condition does not pay for another investigation. The investigator cannot execute
 commands or make infrastructure changes.
+
+A reader can also request an investigation for a story without one by opening its
+story investigation page. The desk runs one at a time behind a cross-process
+newsroom lock (`/data/llm.lock`), so reader requests cannot overlap the automatic
+edition or backfill LLM calls. Eligible substantive stories may be analyzed from
+story text alone when an older archive has no retained observations; routine
+updates, scanners, and media additions are refused without an LLM call. The report
+is persisted to `investigations_archive.json` under the article fingerprint, so a
+later click returns the cached result without another investigation.
 
 Generated articles use newspaper-style sections such as **City Hall**, **Public Safety**, **Weather**, **City Archives**, **Arts & Entertainment**, and **Public Works**. The most important item can be promoted to a lead story.
 
@@ -166,7 +178,7 @@ data/
   archive/
     index.json            # lightweight archive index
     YYYY-MM-DD.json       # one archived edition per day
-  reader_feed.json        # projected reader feed index (~1.2 MB for 285 editions), rebuilt with archive/index.json
+  reader_feed.json        # projected reader feed index (~1.3 MB for 286 editions; article/investigation ids), rebuilt with archive/index.json
 ```
 
 The daily and rolling workers normalize log errors, security bans, and pending
