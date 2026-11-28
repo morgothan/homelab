@@ -144,6 +144,16 @@ class FeedTests(ReaderApiTestCase):
         self.assertEqual(payload["editions"][0]["lead"]["headline"], "Live Edition")
         self.assertEqual(payload["next_before"], "2026-11-26")
 
+    def test_live_edition_uses_eastern_date_for_evening_build(self):
+        # 00:07 UTC on Nov 28 is still the evening of Nov 27 in Eastern time.
+        _write_json(self.today_path, _today("2026-11-28", "Evening Edition",
+                                            built_at="2026-11-28T00:07:00+00:00"))
+
+        payload = self.client.get("/api/reader/feed").json()
+
+        self.assertEqual(payload["editions"][0]["date"], "2026-11-27")
+        self.assertEqual(payload["editions"][0]["lead"]["headline"], "Evening Edition")
+
     def test_live_edition_replaces_archived_copy_without_duplication(self):
         self._write_feed([
             _edition("2026-11-27", ["Archived Today"], built_at="2026-11-27T01:00:00+00:00"),
@@ -319,6 +329,27 @@ class ArchiveTests(ReaderApiTestCase):
         self.assertEqual(payload["lead"]["headline"], "Lead Story")
         self.assertNotIn("bans", payload)
 
+    def test_live_edition_archive_link_resolves_before_daily_archive(self):
+        # The live edition is not in the feed until the daily archive job runs,
+        # so its headline link must resolve from the live document instead.
+        _write_json(self.today_path, _today("2026-11-28", "Live Evening Lead",
+                                            built_at="2026-11-28T00:07:00+00:00"))
+        real_load = storage.load_json
+
+        def guard(path):
+            self.assertFalse(str(path).startswith(self.archive_dir), f"opened {path}")
+            return real_load(path)
+
+        feed_payload = self.client.get("/api/reader/feed", params={"limit": 1}).json()
+        live_date = feed_payload["editions"][0]["date"]
+        with patch("storage.load_json", side_effect=guard):
+            response = self.client.get(f"/api/reader/archive/{live_date}")
+
+        self.assertEqual(live_date, "2026-11-27")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["lead"]["headline"], "Live Evening Lead")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
     def test_archive_day_404_for_unknown_and_400_for_malformed(self):
         self._write_feed([_edition("2026-11-20", ["Story"])])
 
@@ -382,6 +413,17 @@ class SearchTests(ReaderApiTestCase):
         self.assertEqual(hrefs, {"/", "/current", "/archive/2026-11-20"})
         for result in payload["results"]:
             self.assertEqual(set(result), {"date", "headline", "blurb", "section", "href"})
+
+    def test_live_search_dates_use_eastern_calendar_date(self):
+        _write_json(self.today_path, _today("2026-11-28", "Council Live Evening",
+                                            built_at="2026-11-28T00:07:00+00:00"))
+        _write_json(self.rolling_path, _today("2026-11-28", "Council Rolling Evening",
+                                              built_at="2026-11-28T00:07:00+00:00"))
+
+        payload = self.client.get("/api/reader/search", params={"q": "council"}).json()
+
+        dates = {result["href"]: result["date"] for result in payload["results"]}
+        self.assertEqual(dates, {"/": "2026-11-27", "/current": "2026-11-27"})
 
     def test_empty_query_returns_no_results(self):
         response = self.client.get("/api/reader/search", params={"q": "   "})

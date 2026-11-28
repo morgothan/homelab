@@ -12,6 +12,7 @@ import asyncio
 import os
 from collections import Counter
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -31,6 +32,10 @@ from templates import update_howto
 from blotter import get_blotter
 
 router = APIRouter(prefix="/api/reader")
+
+# Edition dates follow the newsroom calendar (Eastern time), not UTC, so an
+# evening edition built after midnight UTC keeps its local publication date.
+_ET = ZoneInfo("America/New_York")
 
 SERVICE_LIMIT_MAX = 500
 GROUP_LIMIT_MAX = 100
@@ -103,15 +108,26 @@ def _text(value) -> str:
     return "" if value is None else str(value)
 
 
+def _eastern_date(built_at: str) -> str:
+    """Return the Eastern calendar date of an ISO build timestamp, or ``""``."""
+    try:
+        moment = datetime.fromisoformat(built_at.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(_ET).strftime("%Y-%m-%d")
+
+
 def _record_date(record: dict) -> str:
     """Return the edition date from a live document, falling back to its build time."""
     candidate = _text(record.get("date"))
     if len(candidate) == 10 and candidate[4] == "-" and candidate[7] == "-":
         return candidate
-    built_at = _text(record.get("built_at"))
-    if len(built_at) >= 10 and built_at[4] == "-" and built_at[7] == "-":
-        return built_at[:10]
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    converted = _eastern_date(_text(record.get("built_at")))
+    if len(converted) == 10:
+        return converted
+    return datetime.now(_ET).strftime("%Y-%m-%d")
 
 
 def _enrich_async(ips: list[str], abuse_only_ips: set[str]) -> None:

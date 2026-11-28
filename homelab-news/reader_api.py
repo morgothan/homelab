@@ -12,6 +12,7 @@ importing it back would be circular.
 import logging
 import os
 from datetime import date as calendar_date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -33,6 +34,10 @@ router = APIRouter(prefix="/api/reader")
 FEED_LIMIT_MAX = 30
 SEARCH_LIMIT_MAX = 50
 _DAY_KEYS = ("date", "built_at", "generation_status", "lead", "sections", "investigations")
+
+# Edition dates follow the newsroom calendar (Eastern time), not UTC, so an
+# evening edition built after midnight UTC keeps its local publication date.
+_ET = ZoneInfo("America/New_York")
 
 _feed_cache: tuple[str, int | None, dict] | None = None
 
@@ -91,15 +96,26 @@ def _editions() -> list[dict]:
     return editions
 
 
+def _eastern_date(built_at: str) -> str:
+    """Return the Eastern calendar date of an ISO build timestamp, or ``""``."""
+    try:
+        moment = datetime.fromisoformat(built_at.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(_ET).strftime("%Y-%m-%d")
+
+
 def _record_date(record: dict) -> str:
     """Return the edition date from an archive record or live today document."""
     candidate = str(record.get("date") or "")
     if _valid_date(candidate):
         return candidate
-    built_at = str(record.get("built_at") or "")
-    if _valid_date(built_at[:10]):
-        return built_at[:10]
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    converted = _eastern_date(str(record.get("built_at") or ""))
+    if _valid_date(converted):
+        return converted
+    return datetime.now(_ET).strftime("%Y-%m-%d")
 
 
 def _live_edition() -> dict | None:
@@ -221,12 +237,19 @@ def archive_index():
 
 @router.get("/archive/{date}")
 def archive_day(date: str):
-    """Return one projected edition from the feed index."""
+    """Return one projected edition from the feed index.
+
+    The live edition stays out of the feed until the daily archive job runs, so
+    its own date falls back to the live document; no per-day archive file is read.
+    """
     if not _valid_date(date):
         raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
     for edition in _editions():
         if edition["date"] == date:
             return JSONResponse(edition, headers=_cache_headers(3600))
+    live = _live_edition()
+    if live is not None and live["date"] == date:
+        return JSONResponse(live, headers=_cache_headers(None))
     raise HTTPException(status_code=404, detail="edition not found")
 
 
