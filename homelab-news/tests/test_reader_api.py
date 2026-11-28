@@ -520,5 +520,72 @@ class SearchTests(ReaderApiTestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
 
 
+class ArchiveReportTests(ReaderApiTestCase):
+    def _write_report_day(self, date_str, cf=2, cs=120, issues=None):
+        def ban(index, source=None):
+            row = {
+                "ip": f"198.51.100.{index % 250}", "banned_since": "2026-11-27 01:00",
+                "expires_at": "2026-11-28 01:00", "blocked_for": "24h",
+                "expires_in": "3h", "hit_count": 3, "paths": ["/probe"],
+                "category": "scan", "offense_count": 1,
+            }
+            if source:
+                row["source"] = source
+            return row
+
+        bans = [ban(i) for i in range(cf)]
+        bans += [ban(i, "crowdsec") for i in range(cs)]
+        _write_json(os.path.join(self.archive_dir, f"{date_str}.json"), {
+            "date": date_str,
+            "docker_issues": issues if issues is not None else [{
+                "source": "app.example.test", "level": "error", "count": 4,
+                "message": "boom", "first_seen": "a", "last_seen": "b",
+            }],
+            "docker_analysis": "docker looks fine",
+            "loki_issues": [],
+            "loki_analysis": "syslog quiet",
+            "bans": bans,
+        })
+
+    def test_archive_report_pages_crowdsec_bans(self):
+        self._write_report_day("2026-11-27")
+
+        first = self.client.get("/api/reader/archive/2026-11-27/report", params={"limit": 50})
+        body = first.json()
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(len(body["bans"]["cs"]), 50)
+        self.assertEqual(body["bans"]["cs_total"], 120)
+        self.assertTrue(body["bans"]["has_more"])
+        self.assertEqual(len(body["bans"]["cf"]), 2)
+        self.assertEqual(body["docker"]["analysis"], "docker looks fine")
+        self.assertEqual(body["docker"]["issues"][0]["source"], "app.example.test")
+        self.assertEqual(first.headers["cache-control"], "max-age=3600")
+
+        last = self.client.get(
+            "/api/reader/archive/2026-11-27/report", params={"offset": 100, "limit": 50},
+        ).json()
+        self.assertEqual(len(last["bans"]["cs"]), 20)
+        self.assertFalse(last["bans"]["has_more"])
+
+    def test_archive_report_404_and_400(self):
+        self.assertEqual(
+            self.client.get("/api/reader/archive/2026-11-26/report").status_code, 404)
+        self.assertEqual(
+            self.client.get("/api/reader/archive/2026-13-01/report").status_code, 400)
+
+    def test_archive_report_redacts_and_truncates(self):
+        self._write_report_day("2026-11-27", cf=0, cs=0, issues=[{
+            "source": "s", "level": "error", "count": 1,
+            "message": "token=fake-secret-value " + "x" * 400,
+            "first_seen": "a", "last_seen": "b",
+        }])
+
+        body = self.client.get("/api/reader/archive/2026-11-27/report").json()
+
+        message = body["docker"]["issues"][0]["message"]
+        self.assertLessEqual(len(message), 220)
+        self.assertNotIn("fake-secret-value", message)
+
+
 if __name__ == "__main__":
     unittest.main()

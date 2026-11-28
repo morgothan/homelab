@@ -117,6 +117,23 @@ describe("reader filesystem routing", () => {
     expect(container.querySelector(".archive-months")).toBeNull();
     expect(container.querySelector(".page-404")).toBeNull();
   });
+
+  it("renders the operational report at /reader/archive/2026-11-25/report", async () => {
+    const report = {
+      date: "2026-11-25",
+      docker: { issues: [], analysis: "" },
+      loki: { issues: [], analysis: "" },
+      bans: { cf: [], cs: [], cs_total: 0, has_more: false },
+    };
+    const { container, fetch } = renderAt("/reader/archive/2026-11-25/report", [report]);
+    await vi.waitFor(() => expect(container.querySelector(".report-card")).not.toBeNull());
+    await settle();
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toContain("/api/reader/archive/2026-11-25/report");
+    expect(container.textContent).toContain("Docker Container Logs");
+    expect(container.querySelector(".edition-date")).toBeNull();
+  });
 });
 
 describe("search route query string", () => {

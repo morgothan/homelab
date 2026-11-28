@@ -1,8 +1,8 @@
 import { flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ArchiveDay } from "./[date]";
-import type { Edition } from "../../api";
+import { ArchiveDay } from "./index";
+import type { Edition } from "../../../api";
 
 let dispose: (() => void) | undefined;
 
@@ -109,7 +109,7 @@ describe("ArchiveDay", () => {
 
     const fullReport = container.querySelector(".archive-full-report") as HTMLAnchorElement;
     expect(fullReport.textContent).toBe("Full operational report");
-    expect(fullReport.getAttribute("href")).toBe("/classic/archive/2026-11-20");
+    expect(fullReport.getAttribute("href")).toBe("/archive/2026-11-20/report");
   });
 
   it("hides the full operational report link for a live fallback edition", async () => {
@@ -172,7 +172,7 @@ describe("ArchiveDay", () => {
     expect(empty).not.toBeNull();
     expect(empty!.textContent).toMatch(/no articles/i);
     expect((container.querySelector(".archive-full-report") as HTMLAnchorElement).getAttribute("href"))
-      .toBe("/classic/archive/2026-11-20");
+      .toBe("/archive/2026-11-20/report");
   });
 
   it("shows a retryable error for server failures", async () => {

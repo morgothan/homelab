@@ -22,7 +22,10 @@ from config import (
     ARCHIVE_DIR, ARCHIVE_INDEX, READER_FEED_FILE, ROLLING_FILE,
     SEARCH_INDEX_FILE, SITE_NAME, TODAY_FILE,
 )
-from reader_common import cache_headers, clamp, load_redacted, record_date, valid_date
+from reader_common import (
+    cache_headers, clamp, clean, load_redacted, offset as offset_value, record_date, text, valid_date,
+)
+from reader_ops import ban_view
 from reader import project_edition
 from search import ensure_index, search_archive, search_current_articles
 
@@ -202,6 +205,55 @@ def archive_day(date: str):
         article_snapshots.remember([live])
         return JSONResponse({**live, "live": True}, headers=cache_headers(None))
     raise HTTPException(status_code=404, detail="edition not found")
+
+
+REPORT_MESSAGE_MAX = 220
+_ISSUE_FIELDS = ("source", "level", "count", "first_seen", "last_seen")
+
+
+def _report_issues(records) -> list[dict]:
+    issues = []
+    for record in records if isinstance(records, list) else []:
+        if isinstance(record, dict):
+            issue = {field: record.get(field) for field in _ISSUE_FIELDS}
+            issue["message"] = clean(record.get("message"), REPORT_MESSAGE_MAX)
+            issues.append(issue)
+    return issues
+
+
+@router.get("/archive/{date}/report")
+def archive_report(date: str, offset: int = 0, limit: int = 50):
+    """Return one archived day's operational report; only CrowdSec bans are paged."""
+    if not valid_date(date):
+        raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
+    path = os.path.join(ARCHIVE_DIR, f"{date}.json")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="report not found")
+    record = load_redacted(path)
+    if not isinstance(record, dict):
+        raise HTTPException(status_code=404, detail="report not found")
+    offset = offset_value(offset)
+    limit = clamp(limit, 1, 100)
+    bans = [ban for ban in record.get("bans") or [] if isinstance(ban, dict)]
+    cf = [ban for ban in bans if ban.get("source") != "crowdsec"]
+    cs = [ban for ban in bans if ban.get("source") == "crowdsec"]
+    return JSONResponse({
+        "date": date,
+        "docker": {
+            "issues": _report_issues(record.get("docker_issues")),
+            "analysis": text(record.get("docker_analysis")),
+        },
+        "loki": {
+            "issues": _report_issues(record.get("loki_issues")),
+            "analysis": text(record.get("loki_analysis")),
+        },
+        "bans": {
+            "cf": [ban_view(ban) for ban in cf],
+            "cs": [ban_view(ban) for ban in cs[offset:offset + limit]],
+            "cs_total": len(cs),
+            "has_more": offset + limit < len(cs),
+        },
+    }, headers=cache_headers(3600))
 
 
 def _current_results(query: str, href: str) -> list[dict]:

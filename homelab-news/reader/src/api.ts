@@ -520,3 +520,37 @@ export function fetchBlotter(
   const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   return getJSON<BlotterResponse>(`/blotter?${params.toString()}`, signal);
 }
+
+export interface ArchiveReportIssue {
+  source: string;
+  level: string;
+  count: number;
+  message: string;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface ArchiveReportLog {
+  issues: ArchiveReportIssue[];
+  analysis: string;
+}
+
+export interface ArchiveReport {
+  date: string;
+  docker: ArchiveReportLog;
+  loki: ArchiveReportLog;
+  bans: { cf: Ban[]; cs: Ban[]; cs_total: number; has_more: boolean };
+}
+
+/** One archived day's operational report; `offset` slices the CrowdSec bans. */
+export function fetchArchiveReport(
+  date: string,
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<ArchiveReport> {
+  const params = new URLSearchParams({ offset: String(offset) });
+  return getJSON<ArchiveReport>(
+    `/archive/${encodeURIComponent(date)}/report?${params.toString()}`,
+    signal,
+  );
+}

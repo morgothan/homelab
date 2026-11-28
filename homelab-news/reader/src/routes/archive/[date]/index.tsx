@@ -1,15 +1,15 @@
 import { createMemo, Errored, For, Loading, Show, type Accessor } from "solid-js";
 import { useParams } from "@solidjs/router";
-import EditionBlock from "../../components/EditionBlock";
+import EditionBlock from "../../../components/EditionBlock";
 import {
   errorMessage,
   fetchArchiveDay,
   ReaderApiError,
   type Edition,
   type InvestigationSummary,
-} from "../../api";
-import { navHref } from "../../config";
-import { shortDate } from "../../dates";
+} from "../../../api";
+import { navHref } from "../../../config";
+import { shortDate } from "../../../dates";
 
 /** Unknown or malformed dates read as a missing edition. */
 function isMissing(error: unknown): boolean {
@@ -74,7 +74,7 @@ function EditionBody(props: { edition: Accessor<Edition> }) {
         <p class="archive-day-full">
           <a
             class="archive-full-report"
-            href={`/classic/archive/${encodeURIComponent(props.edition().date)}`}
+            href={navHref(`/archive/${encodeURIComponent(props.edition().date)}/report`)}
           >
             Full operational report
           </a>

@@ -48,7 +48,7 @@ def _group_leader_id(group: dict) -> str:
     return text(reports[0].get("id")) if reports else ""
 
 
-def _ban_view(ban: dict) -> dict:
+def ban_view(ban: dict) -> dict:
     """Whitelist one ban row to its reader-facing structured fields."""
     view = {field: ban.get(field) for field in _BAN_FIELDS}
     if ban.get("offense_count") is not None:
@@ -205,8 +205,8 @@ async def blotter(offset: int = 0, limit: int = 50):
 
     return JSONResponse(
         {
-            "cf": [_ban_view(ban) for ban in cf_bans],
-            "cs": [_ban_view(ban) for ban in cs_page],
+            "cf": [ban_view(ban) for ban in cf_bans],
+            "cs": [ban_view(ban) for ban in cs_page],
             "cs_total": len(cs_bans),
             "probes": [_probe_view(probe) for probe in probes],
             "intel": intel,

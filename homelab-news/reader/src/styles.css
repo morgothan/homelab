@@ -2214,3 +2214,34 @@ button:focus-visible {
     transition: none !important;
   }
 }
+
+.report-card {
+  margin: 1.5rem 0;
+}
+
+.report-issue {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--rule, #ccc);
+}
+
+.report-level,
+.report-count,
+.report-source {
+  margin-right: 0.6rem;
+  font-size: 0.85rem;
+}
+
+.report-level {
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.report-message {
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.report-analysis {
+  margin-top: 1rem;
+  white-space: pre-wrap;
+}
