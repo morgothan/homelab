@@ -88,6 +88,44 @@ describe("ArticleCard", () => {
     expect(link.getAttribute("href")).toBe(navHref("/investigations/a%20b%2Fc%3F"));
   });
 
+  it("links an article id to the on-demand investigation start page", () => {
+    const container = mount({ ...ARTICLE, article_id: "0123456789abcdef0123" }, "2026-11-27");
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(
+      navHref("/investigate/0123456789abcdef0123?date=2026-11-27"),
+    );
+  });
+
+  it("still links the start page when archive links are disabled", () => {
+    const container = mount(
+      { ...ARTICLE, article_id: "0123456789abcdef0123" },
+      "2026-11-27",
+      undefined,
+      undefined,
+      false,
+    );
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe(
+      navHref("/investigate/0123456789abcdef0123?date=2026-11-27"),
+    );
+  });
+
+  it("prefers an investigation report over the start page", () => {
+    const container = mount(
+      { ...ARTICLE, investigation_id: "abc123", article_id: "0123456789abcdef0123" },
+      "2026-11-27",
+    );
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(navHref("/investigations/abc123"));
+  });
+
+  it("encodes article ids and dates in the start href", () => {
+    const container = mount({ ...ARTICLE, article_id: "a b/c?" }, "2026-11-27");
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(navHref("/investigate/a%20b%2Fc%3F?date=2026-11-27"));
+  });
+
   it("renders library additions as a list instead of the blurb", () => {
     const container = mount({
       headline: "New arrivals",

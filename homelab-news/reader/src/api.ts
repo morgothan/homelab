@@ -15,6 +15,8 @@ export interface Article {
   media_additions?: string[];
   /** Matching investigation report id; links to the investigation desk instead of the archive. */
   investigation_id?: string;
+  /** Stable per-edition article fingerprint; links to the on-demand investigation page. */
+  article_id?: string;
 }
 
 export interface Section {
@@ -310,6 +312,28 @@ export interface InvestigationDetailResponse {
   report: InvestigationReport;
 }
 
+/** Reader-facing copy of the story an on-demand investigation analyzes. */
+export interface InvestigationStory {
+  headline: string;
+  blurb: string;
+  section: string;
+}
+
+/** Reply to a start request: a cached/complete report, queued work, or a refusal. */
+export interface StartInvestigationResponse {
+  status: "complete" | "queued" | "running" | "ineligible" | "error" | "busy";
+  story?: InvestigationStory;
+  report?: InvestigationReport;
+  reason?: string;
+}
+
+/** Poll reply for a started investigation; `missing` means no job and no cached report. */
+export interface InvestigationStatusResponse {
+  status: "missing" | "queued" | "running" | "complete" | "error";
+  report?: InvestigationReport;
+  reason?: string;
+}
+
 /** Non-2xx API response, keeping the status for 404/400 branches. */
 export class ReaderApiError extends Error {
   readonly status: number;
@@ -446,6 +470,43 @@ export function fetchInvestigation(
 ): Promise<InvestigationDetailResponse> {
   return getJSON<InvestigationDetailResponse>(
     `/investigations/${encodeURIComponent(reportId)}`,
+    signal,
+  );
+}
+
+/**
+ * Start (or join) an on-demand investigation for one edition article.
+ * Refusals (ineligible, error, busy) carry a typed body despite their non-2xx
+ * status, so the reply is read before the status is checked.
+ */
+export async function startInvestigation(
+  articleId: string,
+  date: string,
+  signal?: AbortSignal,
+): Promise<StartInvestigationResponse> {
+  const path = "/investigations/start";
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    signal,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ article_id: articleId, date }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (payload && typeof payload.status === "string") {
+    return payload as StartInvestigationResponse;
+  }
+  throw new ReaderApiError(path, response.status, response.statusText);
+}
+
+/** Poll one started investigation for its report or refusal. */
+export function fetchInvestigationStatus(
+  articleId: string,
+  date: string,
+  signal?: AbortSignal,
+): Promise<InvestigationStatusResponse> {
+  const params = new URLSearchParams({ date });
+  return getJSON<InvestigationStatusResponse>(
+    `/investigations/status/${encodeURIComponent(articleId)}?${params.toString()}`,
     signal,
   );
 }

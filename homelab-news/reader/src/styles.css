@@ -777,7 +777,8 @@ button:focus-visible {
 .services-page,
 .service-page,
 .investigations-page,
-.investigation-detail-page {
+.investigation-detail-page,
+.investigate-page {
   border-top: 1px solid var(--rule-strong);
   padding-top: 24px;
 }
@@ -1979,6 +1980,101 @@ button:focus-visible {
 
 .investigation-missing {
   max-width: 46em;
+}
+
+/* ---------- On-demand investigation ---------- */
+
+.investigate-loading,
+.investigate-status {
+  margin: 26px 0 0;
+  padding: 14px 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--muted);
+  border-top: 1px solid var(--rule-strong);
+}
+
+.investigate-ineligible,
+.investigate-busy,
+.investigate-error {
+  margin: 20px 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule-strong);
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.investigate-ineligible {
+  border-color: var(--warn);
+}
+
+.investigate-busy,
+.investigate-error {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.investigate-ineligible-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--warn);
+}
+
+.investigate-ineligible-reason,
+.investigate-busy p,
+.investigate-error p {
+  margin: 0 0 8px;
+}
+
+.investigate-retry {
+  padding: 6px 12px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule-strong);
+  cursor: pointer;
+}
+
+.investigate-retry:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.investigate-missing-date {
+  max-width: 46em;
+}
+
+.investigate-missing-back {
+  margin-top: 14px;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.investigate-missing-back a {
+  color: var(--accent);
+}
+
+.investigate-back {
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
 }
 
 /* ---------- Responsive ---------- */

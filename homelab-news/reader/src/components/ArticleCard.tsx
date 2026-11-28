@@ -17,10 +17,15 @@ export interface ArticleCardProps {
 
 /** One story block: section kicker, linked headline, deck or library additions. */
 export default function ArticleCard(props: ArticleCardProps) {
-  /** Investigation links outrank the archive day and survive disabled archive links. */
+  /** Investigation and start links outrank the archive day and survive disabled archive links. */
   const href = (): string | null => {
     if (props.article.investigation_id) {
       return navHref(`/investigations/${encodeURIComponent(props.article.investigation_id)}`);
+    }
+    if (props.article.article_id) {
+      return navHref(
+        `/investigate/${encodeURIComponent(props.article.article_id)}?date=${encodeURIComponent(props.date)}`,
+      );
     }
     return props.linkArticles === false ? null : navHref(`/archive/${props.date}`);
   };
