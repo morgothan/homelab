@@ -265,17 +265,17 @@ async def _complete(*, url: str, model: str, timeout: int, system: str,
 
 def story_eligibility(article: dict, issues: list[dict],
                       events: list[dict] | None = None) -> str | None:
-    """Return a human reason when ARTICLE is not worth investigating, else None.
+    """Return a human reason when ARTICLE cannot be investigated, else None.
 
-    A story needs incident evidence — raw issues or ledger events — to investigate, a
-    headline to identify it, and must not be a routine operational marker (updates,
-    scanner blocks, media additions), which no amount of evidence would make useful
-    to analyze. Archived days often carry no issue rows but thousands of ledger
-    events, so ``events`` counts as evidence too; ``select_candidates`` passes issues
-    only, keeping automatic edition behavior unchanged.
+    Eligibility deliberately ignores evidence: archived day records carry no issue
+    rows and the rolling event ledger covers only a few days, so absence of
+    ``issues``/``events`` must not block a substantive story. The evidence packet
+    still carries the story text and the report states its limitations, so both
+    parameters remain accepted for callers that route evidence alongside the story.
+    A story needs a headline to identify it and must not be a routine operational
+    marker (updates, scanner blocks, media additions), which no amount of evidence
+    would make useful to analyze.
     """
-    if not issues and not events:
-        return "No incident evidence accompanies this story."
     headline = _clean(article.get("headline"), 200)
     if not headline:
         return "Story has no headline to investigate."
@@ -287,6 +287,8 @@ def story_eligibility(article: dict, issues: list[dict],
 
 def select_candidates(articles: list[dict], issues: list[dict]) -> list[dict[str, str]]:
     """Select operational stories only when the edition contains raw issue evidence."""
+    if not issues:
+        return []
     candidates = []
     for article in articles:
         if story_eligibility(article, issues) is not None:

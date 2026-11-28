@@ -93,9 +93,19 @@ class StoryEligibilityTests(unittest.TestCase):
     ARTICLE = {"headline": "DNS Failures Hit Resolver Agent",
                "blurb": "Six queries failed.", "section": "Public Works"}
 
-    def test_no_issues_no_events_is_ineligible_with_reason(self):
-        reason = investigations.story_eligibility(self.ARTICLE, [])
-        self.assertEqual(reason, "No incident evidence accompanies this story.")
+    def test_no_issues_no_events_substantive_story_is_eligible(self):
+        self.assertIsNone(investigations.story_eligibility(
+            self.ARTICLE, [], None))
+        self.assertIsNone(investigations.story_eligibility(
+            self.ARTICLE, [], []))
+
+    def test_blank_headline_is_ineligible_with_reason(self):
+        reason = investigations.story_eligibility(
+            {"headline": "", "blurb": "Text without a title.", "section": "City Hall"},
+            [], [{"service": "traefik", "event_type": "restart"}],
+        )
+        self.assertIsInstance(reason, str)
+        self.assertIn("headline", reason.lower())
 
     def test_events_without_issues_is_eligible(self):
         self.assertIsNone(investigations.story_eligibility(
