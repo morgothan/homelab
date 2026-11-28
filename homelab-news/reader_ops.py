@@ -11,8 +11,6 @@ importing it back would be circular.
 import asyncio
 import os
 from collections import Counter
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -25,18 +23,14 @@ from config import (
 import article_snapshots
 from investigations import group_related_investigations
 import media
-from privacy import redact_data
+from reader_common import cache_headers, clamp, load_redacted, offset as _offset_value, record_date, text
 from reader import project_edition
 from security import check_asn_blocks, enrich_ips, _suggest_asn_blocks
-from storage import load_json
 from templates import update_howto
 from blotter import get_blotter
 
 router = APIRouter(prefix="/api/reader")
 
-# Edition dates follow the newsroom calendar (Eastern time), not UTC, so an
-# evening edition built after midnight UTC keeps its local publication date.
-_ET = ZoneInfo("America/New_York")
 
 SERVICE_LIMIT_MAX = 500
 GROUP_LIMIT_MAX = 100
@@ -54,11 +48,6 @@ _EVENT_FIELDS = ("event_id", "service", "event_type", "observed_at", "severity",
 _grouped_cache: tuple[str, int | None, list[dict], list[dict]] | None = None
 
 
-def _load_redacted(path):
-    """Load JSON from PATH with credential redaction applied."""
-    return redact_data(load_json(path))
-
-
 def _grouped_archive() -> tuple[list[dict], list[dict]]:
     """Return ``(reports, groups)``, reparsing only when the archive mtime changes."""
     global _grouped_cache
@@ -70,7 +59,7 @@ def _grouped_archive() -> tuple[list[dict], list[dict]]:
             and _grouped_cache[0] == INVESTIGATIONS_ARCHIVE_FILE
             and _grouped_cache[1] == stamp):
         return _grouped_cache[2], _grouped_cache[3]
-    loaded = _load_redacted(INVESTIGATIONS_ARCHIVE_FILE)
+    loaded = load_redacted(INVESTIGATIONS_ARCHIVE_FILE)
     reports = [report for report in loaded if isinstance(report, dict)] if isinstance(loaded, list) else []
     groups = group_related_investigations(reports)
     _grouped_cache = (INVESTIGATIONS_ARCHIVE_FILE, stamp, reports, groups)
@@ -80,7 +69,7 @@ def _grouped_archive() -> tuple[list[dict], list[dict]]:
 def _group_leader_id(group: dict) -> str:
     """Return the leader (newest) report id that identifies a group."""
     reports = group.get("reports") or []
-    return _text(reports[0].get("id")) if reports else ""
+    return text(reports[0].get("id")) if reports else ""
 
 
 def find_investigation_report(report_id: str) -> dict | None:
@@ -93,7 +82,7 @@ def find_investigation_report(report_id: str) -> dict | None:
         return None
     reports, _ = _grouped_archive()
     for report in reports:
-        if _text(report.get("id")) == report_id:
+        if text(report.get("id")) == report_id:
             return report
     return None
 
@@ -104,58 +93,10 @@ def find_investigation_by_incident_key(key: str) -> dict | None:
         return None
     reports, _ = _grouped_archive()
     matches = [report for report in reports
-               if _text(report.get("incident_key")) == key]
+               if text(report.get("incident_key")) == key]
     if not matches:
         return None
-    return max(matches, key=lambda report: _text(report.get("investigated_at")))
-
-
-def _cache_headers(max_age: int | None) -> dict[str, str]:
-    if max_age is None:
-        return {"Cache-Control": "no-store"}
-    return {"Cache-Control": f"max-age={max_age}"}
-
-
-def _clamp(value: int, minimum: int, maximum: int) -> int:
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
-        number = minimum
-    return max(minimum, min(number, maximum))
-
-
-def _offset(value: int) -> int:
-    """Return VALUE as a non-negative page offset."""
-    try:
-        return max(0, int(value))
-    except (TypeError, ValueError):
-        return 0
-
-
-def _text(value) -> str:
-    return "" if value is None else str(value)
-
-
-def _eastern_date(built_at: str) -> str:
-    """Return the Eastern calendar date of an ISO build timestamp, or ``""``."""
-    try:
-        moment = datetime.fromisoformat(built_at.replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(_ET).strftime("%Y-%m-%d")
-
-
-def _record_date(record: dict) -> str:
-    """Return the edition date from a live document, falling back to its build time."""
-    candidate = _text(record.get("date"))
-    if len(candidate) == 10 and candidate[4] == "-" and candidate[7] == "-":
-        return candidate
-    converted = _eastern_date(_text(record.get("built_at")))
-    if len(converted) == 10:
-        return converted
-    return datetime.now(_ET).strftime("%Y-%m-%d")
+    return max(matches, key=lambda report: text(report.get("investigated_at")))
 
 
 def _enrich_async(ips: list[str], abuse_only_ips: set[str]) -> None:
@@ -192,32 +133,32 @@ def _event_view(event: dict) -> dict:
 @router.get("/current")
 def current_edition():
     """Return the Current Events report (rolling) plus its refresh cadence."""
-    record = _load_redacted(ROLLING_FILE)
+    record = load_redacted(ROLLING_FILE)
     edition = None
     built_at = ""
     if isinstance(record, dict):
-        built_at = _text(record.get("built_at"))
+        built_at = text(record.get("built_at"))
         newspaper = record.get("newspaper")
         if isinstance(newspaper, list) and newspaper:
             edition = project_edition(record)
-            edition["date"] = _record_date(record)
+            edition["date"] = record_date(record)
             edition["live"] = True
             article_snapshots.remember([edition])
     return JSONResponse(
         {"edition": edition, "built_at": built_at, "refresh_interval": REFRESH_INTERVAL},
-        headers=_cache_headers(None),
+        headers=cache_headers(None),
     )
 
 
 @router.get("/wire")
 def wire():
     """Return the wire bulletin with structured source and image-update data."""
-    intel = _load_redacted(HOMELAB_INTEL_FILE)
-    updates = _load_redacted(UPDATES_FILE)
+    intel = load_redacted(HOMELAB_INTEL_FILE)
+    updates = load_redacted(UPDATES_FILE)
     intel = intel if isinstance(intel, dict) else {}
     updates = updates if isinstance(updates, dict) else {}
 
-    checked_at = _text(intel.get("checked_at") or updates.get("checked_at"))
+    checked_at = text(intel.get("checked_at") or updates.get("checked_at"))
     articles = intel.get("articles")
     articles = [item for item in articles if isinstance(item, dict)] if isinstance(articles, list) else []
 
@@ -234,15 +175,15 @@ def wire():
                     if not isinstance(entry, dict):
                         continue
                     rows.append({
-                        "package": _text(entry.get("package") or entry.get("app")),
-                        "new_version": _text(entry.get("new_version")),
+                        "package": text(entry.get("package") or entry.get("app")),
+                        "new_version": text(entry.get("new_version")),
                     })
             sources.append({
-                "label": _text(source.get("label") or key),
-                "status": _text(source.get("status") or "unknown"),
-                "ts": _text(source.get("ts")),
+                "label": text(source.get("label") or key),
+                "status": text(source.get("status") or "unknown"),
+                "ts": text(source.get("ts")),
                 "updates": rows,
-                "error": _text(source.get("error")),
+                "error": text(source.get("error")),
             })
 
     docker_updates = []
@@ -259,13 +200,13 @@ def wire():
                 if isinstance(row, dict) and row.get("status") == "update_available"
             ]
             for row in available[:5]:
-                container = _text(row.get("container"))
+                container = text(row.get("container"))
                 docker_updates.append({
-                    "host": _text(label),
+                    "host": text(label),
                     "container": container,
-                    "image": _text(row.get("image")),
-                    "new_version": _text(row.get("new_version")),
-                    "howto": update_howto(container=container, host=_text(label)),
+                    "image": text(row.get("image")),
+                    "new_version": text(row.get("new_version")),
+                    "howto": update_howto(container=container, host=text(label)),
                 })
 
     raw_alerts = updates.get("alerts")
@@ -276,7 +217,7 @@ def wire():
                 alerts.append(item)
             elif isinstance(item, dict):
                 # updates.py emits {"label", "detail"} for check failures and down LXCs.
-                alerts.append(f"{_text(item.get('label'))}: {_text(item.get('detail'))}")
+                alerts.append(f"{text(item.get('label'))}: {text(item.get('detail'))}")
 
     return JSONResponse(
         {
@@ -286,7 +227,7 @@ def wire():
             "docker_updates": docker_updates,
             "alerts": alerts,
         },
-        headers=_cache_headers(None),
+        headers=cache_headers(None),
     )
 
 
@@ -294,10 +235,10 @@ def wire():
 async def blotter(offset: int = 0, limit: int = 50):
     """Return the Police Blotter as structured data, sharing the classic 60 s cache."""
     bans, probes = await get_blotter()
-    offset = _offset(offset)
-    limit = _clamp(limit, 1, CS_PAGE_MAX)
+    offset = _offset_value(offset)
+    limit = clamp(limit, 1, CS_PAGE_MAX)
 
-    ip_cache = _load_redacted(IP_INTEL_FILE)
+    ip_cache = load_redacted(IP_INTEL_FILE)
     ip_cache = ip_cache if isinstance(ip_cache, dict) else {}
 
     cf_bans = [ban for ban in bans if ban.get("source") != "crowdsec"]
@@ -328,14 +269,14 @@ async def blotter(offset: int = 0, limit: int = 50):
             "asn_blocks": check_asn_blocks(),
             "asn_suggestions": _suggest_asn_blocks(bans),
         },
-        headers=_cache_headers(None),
+        headers=cache_headers(None),
     )
 
 
 @router.get("/entertainment")
 def entertainment():
     """Return recent media additions and the library scan snapshot."""
-    recent = _load_redacted(RECENT_MEDIA_FILE)
+    recent = load_redacted(RECENT_MEDIA_FILE)
     recent = recent if isinstance(recent, dict) else {}
     events = recent.get("media_events")
     events = [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []
@@ -347,32 +288,32 @@ def entertainment():
         for title in media.library_addition_titles(events)
     ]
 
-    scan = _load_redacted(LIBRARY_SCAN_FILE)
+    scan = load_redacted(LIBRARY_SCAN_FILE)
     library_scan = None
     if isinstance(scan, dict):
         dupes = scan.get("confirmed_dupes")
         flags = scan.get("lang_flags")
         library_scan = {
-            "generated_at": _text(scan.get("generated_at")),
+            "generated_at": text(scan.get("generated_at")),
             "confirmed_dupes": dupes if isinstance(dupes, list) else [],
             "lang_flags": flags if isinstance(flags, list) else [],
         }
 
     return JSONResponse(
         {
-            "refreshed_at": _text(recent.get("refreshed_at")),
+            "refreshed_at": text(recent.get("refreshed_at")),
             "additions": additions,
             "library_scan": library_scan,
         },
-        headers=_cache_headers(300),
+        headers=cache_headers(300),
     )
 
 
 @router.get("/trends")
 def trends():
     """Return the trend intelligence snapshot and periodic reports."""
-    intelligence = _load_redacted(TREND_INTELLIGENCE_FILE)
-    periodic = _load_redacted(PERIODIC_FILE)
+    intelligence = load_redacted(TREND_INTELLIGENCE_FILE)
+    periodic = load_redacted(PERIODIC_FILE)
     periodic = periodic if isinstance(periodic, dict) else {}
 
     def reports(key: str) -> list:
@@ -388,35 +329,35 @@ def trends():
                 "weekly": reports("weekly"),
             },
         },
-        headers=_cache_headers(300),
+        headers=cache_headers(300),
     )
 
 
 @router.get("/services")
 def services():
     """Return known services ordered by event count descending."""
-    events = _load_redacted(EVENT_LEDGER_FILE)
+    events = load_redacted(EVENT_LEDGER_FILE)
     events = [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []
-    counts = Counter(_text(event.get("service")) for event in events if event.get("service"))
+    counts = Counter(text(event.get("service")) for event in events if event.get("service"))
     return JSONResponse(
         {"services": [
             {"name": name, "count": count} for name, count in counts.most_common()
         ]},
-        headers=_cache_headers(300),
+        headers=cache_headers(300),
     )
 
 
 @router.get("/service/{name}")
 def service_timeline(name: str, offset: int = 0, limit: int = 100):
     """Return a page of one service's events, newest first, or 404 when it has none."""
-    events = _load_redacted(EVENT_LEDGER_FILE)
+    events = load_redacted(EVENT_LEDGER_FILE)
     events = [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []
-    matches = [event for event in events if _text(event.get("service")) == name]
+    matches = [event for event in events if text(event.get("service")) == name]
     if not matches:
         raise HTTPException(status_code=404, detail="service not found")
-    matches.sort(key=lambda event: _text(event.get("observed_at")), reverse=True)
-    offset = _offset(offset)
-    limit = _clamp(limit, 1, SERVICE_LIMIT_MAX)
+    matches.sort(key=lambda event: text(event.get("observed_at")), reverse=True)
+    offset = _offset_value(offset)
+    limit = clamp(limit, 1, SERVICE_LIMIT_MAX)
     page = matches[offset:offset + limit]
     return JSONResponse(
         {
@@ -425,7 +366,7 @@ def service_timeline(name: str, offset: int = 0, limit: int = 100):
             "events": [_event_view(event) for event in page],
             "has_more": offset + limit < len(matches),
         },
-        headers=_cache_headers(300),
+        headers=cache_headers(300),
     )
 
 
@@ -433,8 +374,8 @@ def service_timeline(name: str, offset: int = 0, limit: int = 100):
 def investigations(offset: int = 0, limit: int = 20):
     """Return investigation groups, paginated and bounded to leader summaries."""
     _, groups = _grouped_archive()
-    offset = _offset(offset)
-    limit = _clamp(limit, 1, INVESTIGATION_LIMIT_MAX)
+    offset = _offset_value(offset)
+    limit = clamp(limit, 1, INVESTIGATION_LIMIT_MAX)
     page = groups[offset:offset + limit]
     return JSONResponse(
         {
@@ -448,7 +389,7 @@ def investigations(offset: int = 0, limit: int = 20):
                 for group in page
             ],
         },
-        headers=_cache_headers(300),
+        headers=cache_headers(300),
     )
 
 
@@ -458,8 +399,8 @@ def investigation_group(group_id: str, offset: int = 0, limit: int = 50):
     _, groups = _grouped_archive()
     for group in groups:
         if _group_leader_id(group) == group_id:
-            offset = _offset(offset)
-            limit = _clamp(limit, 1, GROUP_LIMIT_MAX)
+            offset = _offset_value(offset)
+            limit = clamp(limit, 1, GROUP_LIMIT_MAX)
             reports = group["reports"]
             page = reports[offset:offset + limit]
             return JSONResponse(
@@ -469,7 +410,7 @@ def investigation_group(group_id: str, offset: int = 0, limit: int = 50):
                     "reports": page,
                     "has_more": offset + limit < len(reports),
                 },
-                headers=_cache_headers(300),
+                headers=cache_headers(300),
             )
     raise HTTPException(status_code=404, detail="investigation group not found")
 
@@ -479,6 +420,6 @@ def investigation_detail(report_id: str):
     """Return one archived investigation report from the cached grouped archive."""
     reports, _ = _grouped_archive()
     for report in reports:
-        if _text(report.get("id")) == report_id:
-            return JSONResponse({"report": report}, headers=_cache_headers(300))
+        if text(report.get("id")) == report_id:
+            return JSONResponse({"report": report}, headers=cache_headers(300))
     raise HTTPException(status_code=404, detail="investigation not found")

@@ -24,6 +24,7 @@ from config import (
 from search import ensure_index, search_archive, search_current_articles
 from storage import load_json, save_json
 from privacy import redact_data
+from reader_common import load_redacted
 from webhooks import authenticated_payload
 
 from investigations import group_related_investigations
@@ -105,10 +106,6 @@ async def reader_legacy_path(request: Request, path: str):
     target = f"/{safe}" if safe else "/"
     return RedirectResponse(url=target + _reader_query(request), status_code=308)
 
-
-def load_redacted(path):
-    """Also protect archived snapshots written before credential redaction."""
-    return redact_data(load_json(path))
 
 _MEDIA_EVENT_LIMIT = 500
 

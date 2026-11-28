@@ -13,6 +13,7 @@ from typing import Any
 import config
 from storage import load_json, save_json
 from privacy import redact_data
+from reader_common import clean
 
 log = logging.getLogger(__name__)
 
@@ -81,11 +82,6 @@ _INCIDENT_NOISE = frozenset({
 })
 
 
-def _clean(value: object, limit: int) -> str:
-    """Return bounded single-line text suitable for an untrusted evidence packet."""
-    return " ".join(str(value or "").split())[:limit]
-
-
 def significant_tokens(report: dict[str, Any]) -> frozenset[str]:
     """Distinctive lowercase tokens (headline + finding + evidence) that identify an incident."""
     text = " ".join((
@@ -120,14 +116,14 @@ def incident_key(article: dict[str, Any], issues: list[dict[str, Any]]) -> str |
     strongest overlap wins (ties broken by signature), so a story that merely
     mentions a recurring warning in passing does not inherit that incident.
     """
-    headline_tokens = significant_tokens({"headline": _clean(article.get("headline"), 200)})
+    headline_tokens = significant_tokens({"headline": clean(article.get("headline"), 200)})
     if not headline_tokens:
         return None
     ranked: list[tuple[int, str]] = []
     for issue in issues:
         if not isinstance(issue, dict):
             continue
-        tokens = significant_tokens({"headline": _clean(issue.get("message"), 300)})
+        tokens = significant_tokens({"headline": clean(issue.get("message"), 300)})
         overlap = len(headline_tokens & tokens)
         if overlap >= 2:
             ranked.append((overlap, _incident_signature(issue)))
@@ -187,7 +183,7 @@ def group_related_investigations(reports: list[dict[str, Any]]) -> list[dict[str
     for report in rows:
         toks = significant_tokens(report)
         if not toks:
-            toks = frozenset({_clean(str(report.get("id") or ""), 60)})
+            toks = frozenset({clean(str(report.get("id") or ""), 60)})
         candidates = sorted({gi for t in toks for gi in inv.get(t, ())})
         best_gi, best_sim = None, -1.0
         for gi in candidates:
@@ -207,14 +203,14 @@ def group_related_investigations(reports: list[dict[str, Any]]) -> list[dict[str
 
 def _evidence_text(value: object, limit: int) -> str:
     """Bound log-derived text and redact common credentials and injected directives."""
-    text = _clean(value, limit)
+    text = clean(value, limit)
     text = _SENSITIVE_VALUE.sub(lambda match: f"{match.group(1)}=[REDACTED]", text)
     return _PROMPT_INJECTION.sub("[UNTRUSTED DIRECTIVE REMOVED]", text)
 
 
 def article_fingerprint(article: dict[str, Any]) -> str:
     """Return a stable 20-character id from an article's headline and blurb."""
-    material = f"{_clean(article.get('headline'), 200)}\n{_clean(article.get('blurb'), 600)}"
+    material = f"{clean(article.get('headline'), 200)}\n{clean(article.get('blurb'), 600)}"
     return hashlib.sha256(material.encode()).hexdigest()[:20]
 
 
@@ -276,10 +272,10 @@ def story_eligibility(article: dict, issues: list[dict],
     marker (updates, scanner blocks, media additions), which no amount of evidence
     would make useful to analyze.
     """
-    headline = _clean(article.get("headline"), 200)
+    headline = clean(article.get("headline"), 200)
     if not headline:
         return "Story has no headline to investigate."
-    combined = f"{headline} {_clean(article.get('blurb'), 600)}".lower()
+    combined = f"{headline} {clean(article.get('blurb'), 600)}".lower()
     if any(marker in combined for marker in _ROUTINE_MARKERS):
         return "Routine operational story; no investigation needed."
     return None
@@ -293,11 +289,11 @@ def select_candidates(articles: list[dict], issues: list[dict]) -> list[dict[str
     for article in articles:
         if story_eligibility(article, issues) is not None:
             continue
-        headline = _clean(article.get("headline"), 200)
-        blurb = _clean(article.get("blurb"), 600)
+        headline = clean(article.get("headline"), 200)
+        blurb = clean(article.get("blurb"), 600)
         candidates.append({
             "id": article_fingerprint(article), "headline": headline, "blurb": blurb,
-            "section": _clean(article.get("section"), 50),
+            "section": clean(article.get("section"), 50),
             "incident_key": incident_key({"headline": headline}, issues),
         })
         if len(candidates) >= MAX_CANDIDATES:
@@ -320,12 +316,12 @@ def build_evidence(article: dict[str, str], issues: list[dict], events: list[dic
     return {
         "story": article,
         "observations": [{
-            "source": _clean(item.get("source"), 80),
-            "level": _clean(item.get("level"), 20),
+            "source": clean(item.get("source"), 80),
+            "level": clean(item.get("level"), 20),
             "count": int(item.get("count") or 1),
             "message": _evidence_text(item.get("message"), 300),
-            "first_seen": _clean(item.get("first_seen"), 50),
-            "last_seen": _clean(item.get("last_seen"), 50),
+            "first_seen": clean(item.get("first_seen"), 50),
+            "last_seen": clean(item.get("last_seen"), 50),
         } for item in ranked_issues[:30]],
         "event_history": sorted(events, key=relevance, reverse=True)[:40],
         "timing_correlations": sorted(correlations, key=relevance, reverse=True)[:12],
@@ -345,16 +341,16 @@ def _validate_report(raw: dict[str, Any] | None, article: dict[str, str],
         confidence = "low"
     def strings(name: str, count: int) -> list[str]:
         value = raw.get(name)
-        return [_clean(item, 500) for item in value[:count]] if isinstance(value, list) else []
+        return [clean(item, 500) for item in value[:count]] if isinstance(value, list) else []
     report = {
         "id": article["id"], "headline": article["headline"], "status": "complete",
         "investigated_at": datetime.now(timezone.utc).isoformat(),
-        "triage_reason": _clean(triage_reason, 400),
-        "finding": _clean(raw.get("finding"), 1200),
-        "confidence": confidence, "impact": _clean(raw.get("impact"), 600),
+        "triage_reason": clean(triage_reason, 400),
+        "finding": clean(raw.get("finding"), 1200),
+        "confidence": confidence, "impact": clean(raw.get("impact"), 600),
         "evidence": strings("evidence", 8), "alternatives": strings("alternatives", 5),
         "next_checks": strings("next_checks", 6),
-        "limitations": _clean(raw.get("limitations"), 600),
+        "limitations": clean(raw.get("limitations"), 600),
     }
     if article.get("incident_key"):
         report["incident_key"] = article["incident_key"]
@@ -437,7 +433,7 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
             decision = {
                 "evaluated_at": evaluated_at,
                 "investigate": raw_decision.get("investigate") is True,
-                "reason": _clean(raw_decision.get("reason"), 400),
+                "reason": clean(raw_decision.get("reason"), 400),
             }
             cached_triage[article["id"]] = decision
             if decision["investigate"]:
@@ -477,14 +473,14 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
     archive when the dispatch fails or yields no usable report, so a failed request
     leaves the desk unchanged and can be retried.
     """
-    headline = _clean(article.get("headline"), 200)
-    blurb = _clean(article.get("blurb"), 600)
+    headline = clean(article.get("headline"), 200)
+    blurb = clean(article.get("blurb"), 600)
     if not headline or not llm_url or not llm_model:
         return None
     candidate = {
         "id": article_fingerprint({"headline": headline, "blurb": blurb}),
         "headline": headline, "blurb": blurb,
-        "section": _clean(article.get("section"), 50),
+        "section": clean(article.get("section"), 50),
         "incident_key": incident_key({"headline": headline}, issues),
     }
     raw = await _complete(

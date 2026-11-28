@@ -15,8 +15,7 @@ import asyncio
 import logging
 import os
 import re
-from datetime import date as calendar_date, datetime, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -27,9 +26,8 @@ from config import (
 )
 import article_snapshots
 from investigations import article_fingerprint, incident_key, investigate_story, story_eligibility
-from privacy import redact_data
+from reader_common import ET, clean, load_redacted, text, valid_date
 from reader_ops import find_investigation_by_incident_key, find_investigation_report
-from storage import load_json
 
 log = logging.getLogger(__name__)
 
@@ -42,9 +40,6 @@ FAILED_REASON = "The investigation desk could not produce a report."
 STALE_REASON = ("This story is no longer in the current edition. "
                 "Reload the front page and try again.")
 
-# Edition dates follow the newsroom calendar (Eastern time), not UTC, so an
-# evening edition built after midnight UTC keeps its local publication date.
-_ET = ZoneInfo("America/New_York")
 _ARTICLE_ID = re.compile(r"^[0-9a-f]{20}$")
 
 # Keyed ``"{date}:{article_id}"``; jobs retain their report/reason for polling.
@@ -53,37 +48,12 @@ _semaphore: asyncio.Semaphore | None = None
 _semaphore_loop: asyncio.AbstractEventLoop | None = None
 
 
-def _text(value) -> str:
-    return "" if value is None else str(value)
-
-
-def _clean(value, limit: int) -> str:
-    """Return bounded single-line reader-facing text."""
-    return " ".join(_text(value).split())[:limit]
-
-
-def _valid_date(value: str) -> bool:
-    """Return True when VALUE is a strict ``YYYY-MM-DD`` calendar date."""
-    if len(value) != 10 or value[4] != "-" or value[7] != "-":
-        return False
-    try:
-        calendar_date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
-
-
-def _load_redacted(path):
-    """Load JSON from PATH with credential redaction applied."""
-    return redact_data(load_json(path))
-
-
 def _story(article: dict) -> dict[str, str]:
     """Whitelist the reader-facing story fields shared by start and status."""
     return {
-        "headline": _clean(article.get("headline"), 200),
-        "blurb": _clean(article.get("blurb"), 600),
-        "section": _clean(article.get("section"), 50),
+        "headline": clean(article.get("headline"), 200),
+        "blurb": clean(article.get("blurb"), 600),
+        "section": clean(article.get("section"), 50),
     }
 
 
@@ -106,7 +76,7 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
     """
     paths = (TODAY_FILE, ROLLING_FILE, os.path.join(ARCHIVE_DIR, f"{date}.json"))
     for path in paths:
-        record = _load_redacted(path)
+        record = load_redacted(path)
         if not isinstance(record, dict):
             continue
         articles = record.get("newspaper") or []
@@ -124,14 +94,14 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
 def _events_for(date: str) -> list[dict]:
     """Return the newest ledger events observed on DATE's Eastern calendar day."""
     # The ledger is newest-first, so the first MAX_EVENTS entries are the newest.
-    ledger = _load_redacted(EVENT_LEDGER_FILE)
+    ledger = load_redacted(EVENT_LEDGER_FILE)
     if not isinstance(ledger, list):
         return []
     events = []
     for event in ledger:
         if not isinstance(event, dict):
             continue
-        observed = _text(event.get("observed_at"))
+        observed = text(event.get("observed_at"))
         if len(observed) == 10:
             # A date-only observation names a calendar day, not an instant.
             if observed == date:
@@ -143,7 +113,7 @@ def _events_for(date: str) -> list[dict]:
             continue
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=timezone.utc)
-        if moment.astimezone(_ET).strftime("%Y-%m-%d") == date:
+        if moment.astimezone(ET).strftime("%Y-%m-%d") == date:
             events.append(event)
     return events[:MAX_EVENTS]
 
@@ -265,7 +235,7 @@ async def start_investigation(request: Request):
     date = payload.get("date")
     if not isinstance(article_id, str) or not _ARTICLE_ID.fullmatch(article_id):
         return _invalid("Invalid article id.")
-    if not isinstance(date, str) or not _valid_date(date):
+    if not isinstance(date, str) or not valid_date(date):
         return _invalid("Invalid edition date.")
 
     article, record = await asyncio.to_thread(find_article, article_id, date)
@@ -308,7 +278,7 @@ async def investigation_status(article_id: str, date: str = ""):
     """Poll the registry first; fall back to the cached archive, then missing."""
     if not _ARTICLE_ID.fullmatch(article_id):
         return _invalid("Invalid article id.")
-    if not _valid_date(date):
+    if not valid_date(date):
         return _invalid("Invalid edition date.")
 
     job = _jobs.get(f"{date}:{article_id}")

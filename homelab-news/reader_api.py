@@ -11,8 +11,7 @@ importing it back would be circular.
 
 import logging
 import os
-from datetime import date as calendar_date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import date as calendar_date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
@@ -23,10 +22,9 @@ from config import (
     ARCHIVE_DIR, ARCHIVE_INDEX, READER_FEED_FILE, ROLLING_FILE,
     SEARCH_INDEX_FILE, SITE_NAME, TODAY_FILE,
 )
-from privacy import redact_data
+from reader_common import cache_headers, clamp, load_redacted, record_date, valid_date
 from reader import project_edition
 from search import ensure_index, search_archive, search_current_articles
-import storage
 
 log = logging.getLogger(__name__)
 
@@ -36,27 +34,8 @@ FEED_LIMIT_MAX = 30
 SEARCH_LIMIT_MAX = 50
 _DAY_KEYS = ("date", "built_at", "generation_status", "lead", "sections", "investigations")
 
-# Edition dates follow the newsroom calendar (Eastern time), not UTC, so an
-# evening edition built after midnight UTC keeps its local publication date.
-_ET = ZoneInfo("America/New_York")
 
 _feed_cache: tuple[str, int | None, dict] | None = None
-
-
-def _load_redacted(path):
-    """Load JSON from PATH with credential redaction applied."""
-    return redact_data(storage.load_json(path))
-
-
-def _valid_date(value: str) -> bool:
-    """Return True when VALUE is a strict ``YYYY-MM-DD`` calendar date."""
-    if len(value) != 10 or value[4] != "-" or value[7] != "-":
-        return False
-    try:
-        calendar_date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
 
 
 def _load_feed() -> dict:
@@ -68,7 +47,7 @@ def _load_feed() -> dict:
         stamp = None
     if _feed_cache is not None and _feed_cache[0] == READER_FEED_FILE and _feed_cache[1] == stamp:
         return _feed_cache[2]
-    data = _load_redacted(READER_FEED_FILE)
+    data = load_redacted(READER_FEED_FILE)
     if not isinstance(data, dict):
         data = {"editions": []}
     _feed_cache = (READER_FEED_FILE, stamp, data)
@@ -89,7 +68,7 @@ def _editions() -> list[dict]:
             continue
         edition = _reader_view(item)
         edition_date = str(edition.get("date") or "")
-        if not _valid_date(edition_date) or edition_date in seen:
+        if not valid_date(edition_date) or edition_date in seen:
             continue
         seen.add(edition_date)
         editions.append(edition)
@@ -97,38 +76,16 @@ def _editions() -> list[dict]:
     return editions
 
 
-def _eastern_date(built_at: str) -> str:
-    """Return the Eastern calendar date of an ISO build timestamp, or ``""``."""
-    try:
-        moment = datetime.fromisoformat(built_at.replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(_ET).strftime("%Y-%m-%d")
-
-
-def _record_date(record: dict) -> str:
-    """Return the edition date from an archive record or live today document."""
-    candidate = str(record.get("date") or "")
-    if _valid_date(candidate):
-        return candidate
-    converted = _eastern_date(str(record.get("built_at") or ""))
-    if _valid_date(converted):
-        return converted
-    return datetime.now(_ET).strftime("%Y-%m-%d")
-
-
 def _live_edition() -> dict | None:
     """Project the live today document, or None when no edition is present."""
-    record = _load_redacted(TODAY_FILE)
+    record = load_redacted(TODAY_FILE)
     if not isinstance(record, dict):
         return None
     newspaper = record.get("newspaper")
     if not isinstance(newspaper, list) or not newspaper:
         return None
     edition = project_edition(record)
-    edition["date"] = _record_date(record)
+    edition["date"] = record_date(record)
     edition["live"] = True
     return edition
 
@@ -146,10 +103,6 @@ def _feed_stream() -> list[dict]:
     stream = [live] + [edition for edition in editions if edition["date"] != live["date"]]
     stream.sort(key=lambda edition: edition["date"], reverse=True)
     return stream
-
-
-def _clamp(value: int, maximum: int) -> int:
-    return max(1, min(int(value), maximum))
 
 
 def _article_count(edition: dict) -> int:
@@ -173,26 +126,20 @@ def _headline(edition: dict) -> str:
     return ""
 
 
-def _cache_headers(max_age: int | None) -> dict[str, str]:
-    if max_age is None:
-        return {"Cache-Control": "no-store"}
-    return {"Cache-Control": f"max-age={max_age}"}
-
-
 @router.get("/meta")
 def meta():
     """Return the publication name and ordered section list."""
     return JSONResponse(
         {"site_name": SITE_NAME, "sections": list(SECTION_ORDER)},
-        headers=_cache_headers(300),
+        headers=cache_headers(300),
     )
 
 
 @router.get("/feed")
 def feed(before: str | None = None, limit: int = 8):
     """Return a page of published editions, newest-first."""
-    limit = _clamp(limit, FEED_LIMIT_MAX)
-    if before is not None and not _valid_date(before):
+    limit = clamp(limit, 1, FEED_LIMIT_MAX)
+    if before is not None and not valid_date(before):
         raise HTTPException(status_code=400, detail="before must be YYYY-MM-DD")
     stream = _feed_stream()
     if before is None:
@@ -212,7 +159,7 @@ def feed(before: str | None = None, limit: int = 8):
                        if has_older else None)
     return JSONResponse(
         {"editions": page, "next_before": next_before},
-        headers=_cache_headers(None),
+        headers=cache_headers(None),
     )
 
 
@@ -235,7 +182,7 @@ def archive_index():
         }
         for month in sorted(months, reverse=True)
     ]
-    return JSONResponse({"months": grouped}, headers=_cache_headers(300))
+    return JSONResponse({"months": grouped}, headers=cache_headers(300))
 
 
 @router.get("/archive/{date}")
@@ -245,23 +192,23 @@ def archive_day(date: str):
     The live edition stays out of the feed until the daily archive job runs, so
     its own date falls back to the live document; no per-day archive file is read.
     """
-    if not _valid_date(date):
+    if not valid_date(date):
         raise HTTPException(status_code=400, detail="date must be YYYY-MM-DD")
     for edition in _editions():
         if edition["date"] == date:
-            return JSONResponse(edition, headers=_cache_headers(3600))
+            return JSONResponse(edition, headers=cache_headers(3600))
     live = _live_edition()
     if live is not None and live["date"] == date:
         article_snapshots.remember([live])
-        return JSONResponse({**live, "live": True}, headers=_cache_headers(None))
+        return JSONResponse({**live, "live": True}, headers=cache_headers(None))
     raise HTTPException(status_code=404, detail="edition not found")
 
 
 def _current_results(query: str, href: str) -> list[dict]:
-    record = _load_redacted(TODAY_FILE if href == "/" else ROLLING_FILE)
+    record = load_redacted(TODAY_FILE if href == "/" else ROLLING_FILE)
     if not isinstance(record, dict):
         return []
-    result_date = _record_date(record)
+    result_date = record_date(record)
     results = []
     for article in search_current_articles(record.get("newspaper") or [], query):
         if not isinstance(article, dict):
@@ -279,10 +226,10 @@ def _current_results(query: str, href: str) -> list[dict]:
 @router.get("/search")
 def search(q: str = "", limit: int = 25):
     """Search live and archived articles."""
-    limit = _clamp(limit, SEARCH_LIMIT_MAX)
+    limit = clamp(limit, 1, SEARCH_LIMIT_MAX)
     query = q.strip()
     if not query:
-        return JSONResponse({"query": q, "results": []}, headers=_cache_headers(None))
+        return JSONResponse({"query": q, "results": []}, headers=cache_headers(None))
     results = _current_results(query, "/")
     results += _current_results(query, "/current")
     ensure_index(SEARCH_INDEX_FILE, ARCHIVE_DIR, ARCHIVE_INDEX)
@@ -296,5 +243,5 @@ def search(q: str = "", limit: int = 25):
         })
     return JSONResponse(
         {"query": q, "results": results[:limit]},
-        headers=_cache_headers(None),
+        headers=cache_headers(None),
     )

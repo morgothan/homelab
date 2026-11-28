@@ -18,6 +18,7 @@ import article_snapshots
 import blotter as blotter_module
 import investigations
 import reader_ops
+import storage
 from templates import update_howto
 
 
@@ -763,13 +764,13 @@ class InvestigationsTests(ReaderOpsTestCase):
     def test_grouped_archive_loads_once_for_list_group_and_detail(self):
         self._write_reports(55)
         loads = []
-        original = reader_ops.load_json
+        original = storage.load_json
 
         def counting_load(path):
             loads.append(path)
             return original(path)
 
-        patcher = patch.object(reader_ops, "load_json", counting_load)
+        patcher = patch.object(storage, "load_json", counting_load)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -847,13 +848,13 @@ class InvestigationLookupTests(ReaderOpsTestCase):
     def test_lookup_uses_the_grouped_archive_cache(self):
         _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
         loads = []
-        original = reader_ops.load_json
+        original = storage.load_json
 
         def counting_load(path):
             loads.append(path)
             return original(path)
 
-        patcher = patch.object(reader_ops, "load_json", counting_load)
+        patcher = patch.object(storage, "load_json", counting_load)
         patcher.start()
         self.addCleanup(patcher.stop)
 
