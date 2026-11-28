@@ -61,7 +61,7 @@ export default function CurrentPage() {
                 <Show when={builtAtText(response().built_at)}>
                   <p class="current-built">Last built {builtAtText(response().built_at)}</p>
                 </Show>
-                <EditionBlock edition={edition()} />
+                <EditionBlock edition={edition()} linkArticles={false} />
               </>
             )}
           </Show>

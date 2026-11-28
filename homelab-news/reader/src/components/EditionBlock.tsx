@@ -5,7 +5,7 @@ import { sectionKicker } from "../kickers";
 import ArticleCard from "./ArticleCard";
 
 /** One dated edition: date rule, lead story, section columns, stale badge. */
-export default function EditionBlock(props: { edition: Edition }) {
+export default function EditionBlock(props: { edition: Edition; linkArticles?: boolean }) {
   const storyCount = () =>
     (props.edition.lead ? 1 : 0) +
     props.edition.sections.reduce((total, section) => total + section.articles.length, 0);
@@ -31,7 +31,8 @@ export default function EditionBlock(props: { edition: Edition }) {
       <Show when={props.edition.lead}>
         {(lead) => (
           <section class="edition-lead" aria-label="Lead story">
-            <ArticleCard article={lead()} date={props.edition.date} variant="lead" heading="h3" kicker="Lead Story" />
+            <ArticleCard article={lead()} date={props.edition.date} variant="lead" heading="h3"
+              kicker="Lead Story" linkArticles={props.linkArticles} />
           </section>
         )}
       </Show>
@@ -55,6 +56,7 @@ export default function EditionBlock(props: { edition: Edition }) {
                       variant="column"
                       heading="h4"
                       kicker={sectionKicker(section.name, articleIndex())}
+                      linkArticles={props.linkArticles}
                     />
                   )}
                 </For>

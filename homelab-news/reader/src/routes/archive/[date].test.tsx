@@ -112,6 +112,17 @@ describe("ArchiveDay", () => {
     expect(fullReport.getAttribute("href")).toBe("/classic/archive/2026-11-20");
   });
 
+  it("hides the full operational report link for a live fallback edition", async () => {
+    stubFetch(jsonResponse(200, { ...EDITION, live: true }));
+    const container = mount();
+    await settle();
+
+    expect(container.querySelector(".archive-full-report")).toBeNull();
+    expect(container.querySelector(".edition")).not.toBeNull();
+    expect(container.querySelector(".article-headline")!.textContent)
+      .toBe(EDITION.lead!.headline);
+  });
+
   it("shows a missing-edition state on 404 with a link back to the archive", async () => {
     stubFetch(jsonResponse(404, { error: "not found" }, "Not Found"));
     const container = mount("2026-01-01");
@@ -160,6 +171,8 @@ describe("ArchiveDay", () => {
     const empty = container.querySelector(".archive-day-empty");
     expect(empty).not.toBeNull();
     expect(empty!.textContent).toMatch(/no articles/i);
+    expect((container.querySelector(".archive-full-report") as HTMLAnchorElement).getAttribute("href"))
+      .toBe("/classic/archive/2026-11-20");
   });
 
   it("shows a retryable error for server failures", async () => {

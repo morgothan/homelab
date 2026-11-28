@@ -249,7 +249,7 @@ def archive_day(date: str):
             return JSONResponse(edition, headers=_cache_headers(3600))
     live = _live_edition()
     if live is not None and live["date"] == date:
-        return JSONResponse(live, headers=_cache_headers(None))
+        return JSONResponse({**live, "live": True}, headers=_cache_headers(None))
     raise HTTPException(status_code=404, detail="edition not found")
 
 

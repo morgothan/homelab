@@ -17,10 +17,12 @@ function mount(
   date = "2026-11-27",
   variant?: "lead" | "column" | "brief",
   kicker?: string,
+  linkArticles?: boolean,
 ) {
   const container = document.body.appendChild(document.createElement("div"));
   dispose = render(
-    () => <ArticleCard article={article} date={date} variant={variant} kicker={kicker} />,
+    () => <ArticleCard article={article} date={date} variant={variant} kicker={kicker}
+      linkArticles={linkArticles} />,
     container,
   );
   return container;
@@ -49,6 +51,14 @@ describe("ArticleCard", () => {
     const container = mount(ARTICLE, "2026-11-20");
     const link = container.querySelector(".article-headline") as HTMLAnchorElement;
     expect(link.getAttribute("href")).toBe(navHref("/archive/2026-11-20"));
+  });
+
+  it("renders headlines as plain text when archive links are disabled", () => {
+    const container = mount(ARTICLE, "2026-11-20", undefined, undefined, false);
+    const headline = container.querySelector(".article-headline")!;
+    expect(headline.tagName).toBe("SPAN");
+    expect(headline.textContent).toBe(ARTICLE.headline);
+    expect(container.querySelector("a.article-headline")).toBeNull();
   });
 
   it("renders library additions as a list instead of the blurb", () => {

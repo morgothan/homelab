@@ -40,34 +40,47 @@ function EditionBody(props: { edition: Accessor<Edition> }) {
     props.edition().investigations.length === 0;
 
   return (
-    <Show when={!empty()} fallback={<p class="archive-day-empty">This edition has no articles.</p>}>
-      <EditionBlock edition={props.edition()} />
+    <>
+      <Show when={!empty()} fallback={<p class="archive-day-empty">This edition has no articles.</p>}>
+        <EditionBlock edition={props.edition()} />
 
-      <Show when={props.edition().investigations.length > 0}>
-        <section class="archive-day-investigations" aria-labelledby="archive-day-investigations">
-          <h2 class="archive-day-section-name" id="archive-day-investigations">
-            Investigations
-          </h2>
-          <For each={props.edition().investigations}>
-            {(investigation) => (
-              <details class="investigation-card">
-                <summary class="investigation-summary">
-                  <span class="investigation-headline">{investigation.headline}</span>
-                  <span class="investigation-meta">{investigationMeta(investigation)}</span>
-                </summary>
-                <p class="investigation-note">
-                  See the{" "}
-                  <a class="investigation-link" href={navHref("/investigations")}>
-                    investigations archive
-                  </a>{" "}
-                  for the full report.
-                </p>
-              </details>
-            )}
-          </For>
-        </section>
+        <Show when={props.edition().investigations.length > 0}>
+          <section class="archive-day-investigations" aria-labelledby="archive-day-investigations">
+            <h2 class="archive-day-section-name" id="archive-day-investigations">
+              Investigations
+            </h2>
+            <For each={props.edition().investigations}>
+              {(investigation) => (
+                <details class="investigation-card">
+                  <summary class="investigation-summary">
+                    <span class="investigation-headline">{investigation.headline}</span>
+                    <span class="investigation-meta">{investigationMeta(investigation)}</span>
+                  </summary>
+                  <p class="investigation-note">
+                    See the{" "}
+                    <a class="investigation-link" href={navHref("/investigations")}>
+                      investigations archive
+                    </a>{" "}
+                    for the full report.
+                  </p>
+                </details>
+              )}
+            </For>
+          </section>
+        </Show>
       </Show>
-    </Show>
+
+      <Show when={!props.edition().live}>
+        <p class="archive-day-full">
+          <a
+            class="archive-full-report"
+            href={`/classic/archive/${encodeURIComponent(props.edition().date)}`}
+          >
+            Full operational report
+          </a>
+        </p>
+      </Show>
+    </>
   );
 }
 
@@ -80,10 +93,6 @@ export function ArchiveDay(props: { date: string }) {
       <p class="kicker">
         <a class="archive-back" href={navHref("/archive")}>
           Archive
-        </a>
-        {" · "}
-        <a class="archive-full-report" href={`/classic/archive/${encodeURIComponent(props.date)}`}>
-          Full operational report
         </a>
       </p>
 

@@ -348,6 +348,7 @@ class ArchiveTests(ReaderApiTestCase):
         self.assertEqual(live_date, "2026-11-27")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["lead"]["headline"], "Live Evening Lead")
+        self.assertTrue(response.json()["live"])
         self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_archive_day_404_for_unknown_and_400_for_malformed(self):

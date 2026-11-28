@@ -4,13 +4,15 @@ import { navHref } from "../config";
 
 export interface ArticleCardProps {
   article: Article;
-  /** Edition date; every article links to that day's archive view. */
+  /** Edition date; articles link to that day's archive view by default. */
   date: string;
   variant?: "lead" | "column" | "brief";
   /** Heading level for the linked headline; lead stories sit at h3. */
   heading?: "h3" | "h4";
   /** Kicker label; falls back to the article's section. */
   kicker?: string;
+  /** Set false to render headlines as plain text (e.g. the rolling edition). */
+  linkArticles?: boolean;
 }
 
 /** One story block: section kicker, linked headline, deck or library additions. */
@@ -23,9 +25,14 @@ export default function ArticleCard(props: ArticleCardProps) {
       ? props.article.media_additions
       : [];
   const headline = () => (
-    <a class="article-headline" href={href()}>
-      {props.article.headline}
-    </a>
+    <Show
+      when={props.linkArticles !== false}
+      fallback={<span class="article-headline">{props.article.headline}</span>}
+    >
+      <a class="article-headline" href={href()}>
+        {props.article.headline}
+      </a>
+    </Show>
   );
 
   return (
@@ -52,9 +59,7 @@ export default function ArticleCard(props: ArticleCardProps) {
       }
     >
       <p class="article-brief">
-        <a class="article-headline" href={href()}>
-          {props.article.headline}
-        </a>
+        {headline()}
         <Show when={props.article.blurb}>
           {" — "}
           <span class="article-brief-blurb">{props.article.blurb}</span>

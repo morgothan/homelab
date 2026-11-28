@@ -86,6 +86,17 @@ describe("CurrentPage", () => {
       .toBe("Last built 2026-11-27 12:00 UTC");
   });
 
+  it("renders rolling headlines as plain text, not archive links", async () => {
+    stubFetch(CURRENT);
+    const container = mount();
+    await settle();
+
+    expect(container.querySelectorAll("a.article-headline")).toHaveLength(0);
+    const headlines = [...container.querySelectorAll(".article-headline")];
+    expect(headlines.every((node) => node.tagName === "SPAN")).toBe(true);
+    expect(headlines.map((node) => node.textContent)).toEqual(["Rolling Lead", "Rolling Second"]);
+  });
+
   it("flags a rolling edition whose generation status is not ok", async () => {
     stubFetch({
       ...CURRENT,

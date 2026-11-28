@@ -11,9 +11,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(edition: Edition) {
+function mount(edition: Edition, linkArticles?: boolean) {
   const container = document.body.appendChild(document.createElement("div"));
-  dispose = render(() => <EditionBlock edition={edition} />, container);
+  dispose = render(() => <EditionBlock edition={edition} linkArticles={linkArticles} />, container);
   return container;
 }
 
@@ -77,6 +77,18 @@ describe("EditionBlock", () => {
       .toEqual(["City Hall"]);
     const headlines = [...sections[0].querySelectorAll(".article-headline")];
     expect(headlines.map((h) => h.textContent)).toEqual([
+      "Council approves the fiber plan",
+      "New arrivals",
+    ]);
+  });
+
+  it("renders every headline as plain text when archive links are disabled", () => {
+    const container = mount(EDITION, false);
+    const headlines = [...container.querySelectorAll(".article-headline")];
+    expect(container.querySelectorAll("a.article-headline")).toHaveLength(0);
+    expect(headlines.every((headline) => headline.tagName === "SPAN")).toBe(true);
+    expect(headlines.map((headline) => headline.textContent)).toEqual([
+      EDITION.lead!.headline,
       "Council approves the fiber plan",
       "New arrivals",
     ]);

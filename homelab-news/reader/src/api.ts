@@ -35,6 +35,8 @@ export interface Edition {
   lead: Article | null;
   sections: Section[];
   investigations: InvestigationSummary[];
+  /** True when the day is served from the live edition before it is archived. */
+  live?: boolean;
 }
 
 export interface FeedResponse {
