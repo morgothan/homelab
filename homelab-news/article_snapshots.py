@@ -1,0 +1,85 @@
+"""Bounded story snapshots for live article ids.
+
+Live editions are regenerated often, so a reader page loaded before a rebuild can
+link to an article fingerprint the current edition no longer carries. Keeping a
+small copy of the reader-facing story text per id lets the investigation desk
+answer for a retired id instead of failing the link outright.
+
+The store is a single JSON document holding at most ``MAX_SNAPSHOTS`` newest
+entries. Only page/data responses record snapshots; the polling endpoint never
+writes here.
+"""
+
+import threading
+from datetime import datetime, timezone
+
+import storage
+from config import ARTICLE_SNAPSHOTS_FILE
+
+MAX_SNAPSHOTS = 500
+_FIELDS = ("headline", "blurb", "section")
+
+_lock = threading.Lock()
+
+
+def _edition_articles(edition: dict):
+    """Yield projected articles from EDITION's lead and section blocks."""
+    lead = edition.get("lead")
+    if isinstance(lead, dict):
+        yield lead
+    for section in edition.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        for article in section.get("articles") or []:
+            if isinstance(article, dict):
+                yield article
+
+
+def _load() -> dict:
+    """Return the stored article entries, ignoring malformed documents."""
+    data = storage.load_json(ARTICLE_SNAPSHOTS_FILE)
+    entries = data.get("articles") if isinstance(data, dict) else None
+    return entries if isinstance(entries, dict) else {}
+
+
+def remember(editions: list[dict]) -> None:
+    """Record story text for live editions' article ids not already stored."""
+    captured_at = datetime.now(timezone.utc).isoformat()
+    with _lock:
+        entries = _load()
+        changed = False
+        for edition in editions or []:
+            if not isinstance(edition, dict) or edition.get("live") is not True:
+                continue
+            date = str(edition.get("date") or "")
+            if not date:
+                continue
+            for article in _edition_articles(edition):
+                article_id = article.get("article_id")
+                if not isinstance(article_id, str) or not article_id:
+                    continue
+                # An id's text cannot change without its fingerprint changing,
+                # so the first snapshot of an id stays authoritative.
+                if article_id in entries:
+                    continue
+                entries[article_id] = {
+                    "date": date,
+                    "headline": str(article.get("headline") or ""),
+                    "blurb": str(article.get("blurb") or ""),
+                    "section": str(article.get("section") or ""),
+                    "captured_at": captured_at,
+                }
+                changed = True
+        if changed:
+            # Dict order is insertion order, so the oldest snapshots drop first.
+            while len(entries) > MAX_SNAPSHOTS:
+                entries.pop(next(iter(entries)))
+            storage.save_json(ARTICLE_SNAPSHOTS_FILE, {"articles": entries})
+
+
+def find(article_id: str, date: str) -> dict | None:
+    """Return ``{headline, blurb, section}`` for ARTICLE_ID on DATE, else None."""
+    entry = _load().get(article_id)
+    if not isinstance(entry, dict) or entry.get("date") != date:
+        return None
+    return {field: entry.get(field) for field in _FIELDS}

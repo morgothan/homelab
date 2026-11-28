@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from articles import SECTION_ORDER
+import article_snapshots
 from config import (
     ARCHIVE_DIR, ARCHIVE_INDEX, READER_FEED_FILE, ROLLING_FILE,
     SEARCH_INDEX_FILE, SITE_NAME, TODAY_FILE,
@@ -201,6 +202,7 @@ def feed(before: str | None = None, limit: int = 8):
         # previous page's oldest date minus one day tiles every date without gaps.
         pool = [edition for edition in stream if edition["date"] <= before]
     page = pool[:limit]
+    article_snapshots.remember(page)
     if not page:
         next_before = None
     else:
@@ -250,6 +252,7 @@ def archive_day(date: str):
             return JSONResponse(edition, headers=_cache_headers(3600))
     live = _live_edition()
     if live is not None and live["date"] == date:
+        article_snapshots.remember([live])
         return JSONResponse({**live, "live": True}, headers=_cache_headers(None))
     raise HTTPException(status_code=404, detail="edition not found")
 

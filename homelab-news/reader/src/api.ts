@@ -321,7 +321,7 @@ export interface InvestigationStory {
 
 /** Reply to a start request: a cached/complete report, queued work, or a refusal. */
 export interface StartInvestigationResponse {
-  status: "complete" | "queued" | "running" | "ineligible" | "error" | "busy";
+  status: "complete" | "queued" | "running" | "ineligible" | "stale" | "error" | "busy";
   story?: InvestigationStory;
   report?: InvestigationReport;
   reason?: string;

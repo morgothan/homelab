@@ -105,6 +105,9 @@ IP_INTEL_FILE = os.path.join(DATA_DIR, "ip_intel.json")
 ARCHIVE_DIR = os.path.join(DATA_DIR, "archive")
 ARCHIVE_INDEX = os.path.join(ARCHIVE_DIR, "index.json")
 READER_FEED_FILE = os.path.join(DATA_DIR, "reader_feed.json")
+# Bounded copy of story text for live article ids that later regenerations drop,
+# so stale reader links can still reach the investigation desk.
+ARTICLE_SNAPSHOTS_FILE = os.path.join(DATA_DIR, "article_snapshots.json")
 SEARCH_INDEX_FILE = os.path.join(DATA_DIR, "search_index.db")
 INVESTIGATIONS_FILE = os.path.join(DATA_DIR, "investigations.json")
 INVESTIGATIONS_ARCHIVE_FILE = os.path.join(DATA_DIR, "investigations_archive.json")

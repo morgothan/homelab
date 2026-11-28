@@ -20,6 +20,7 @@ type Phase =
   | "running"
   | "complete"
   | "ineligible"
+  | "stale"
   | "busy"
   | "error";
 
@@ -117,6 +118,10 @@ export function InvestigatePage(props: { articleId: string; date: string }) {
           setReason(payload.reason ?? null);
           setPhase("ineligible");
           break;
+        case "stale":
+          setReason(payload.reason ?? null);
+          setPhase("stale");
+          break;
         case "busy":
           setReason(payload.reason ?? null);
           setPhase("busy");
@@ -186,7 +191,11 @@ export function InvestigatePage(props: { articleId: string; date: string }) {
           <p class="kicker">{story()?.section ?? "On-demand investigation"}</p>
           <Show
             when={story()}
-            fallback={<h1 class="page-title">Opening an investigation.</h1>}
+            fallback={
+              <h1 class="page-title">
+                {phase() === "stale" ? "Story no longer in this edition." : "Opening an investigation."}
+              </h1>
+            }
           >
             {(payload) => (
               <>
@@ -213,6 +222,20 @@ export function InvestigatePage(props: { articleId: string; date: string }) {
           <div class="investigate-ineligible">
             <h2 class="investigate-ineligible-title">Not eligible for investigation.</h2>
             <p class="investigate-ineligible-reason">{reason()}</p>
+          </div>
+        </Show>
+
+        <Show when={phase() === "stale"}>
+          <div class="investigate-stale">
+            <h2 class="investigate-stale-title">Story no longer in this edition.</h2>
+            <p class="investigate-stale-reason">
+              {reason() ?? "This story is no longer in the current edition. Reload the front page and try again."}
+            </p>
+            <p class="investigate-missing-back">
+              <a href={navHref("/")}>Front page</a>
+              {" · "}
+              <a href={navHref("/archive")}>Browse the archive</a>
+            </p>
           </div>
         </Show>
 

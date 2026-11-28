@@ -177,6 +177,30 @@ describe("InvestigatePage", () => {
     expect(container.querySelector(".investigation-report")).toBeNull();
   });
 
+  it("explains a stale story link without offering a retry", async () => {
+    const fetch = vi.fn(async () =>
+      refusalResponse(404, {
+        status: "stale",
+        reason: "This story is no longer in the current edition. Reload the front page and try again.",
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const container = mount(ARTICLE_ID, DATE);
+    await settle();
+    await vi.advanceTimersByTimeAsync(4000);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const stale = container.querySelector(".investigate-stale");
+    expect(stale).not.toBeNull();
+    expect(stale!.textContent).toContain("Story no longer in this edition.");
+    expect(stale!.textContent).toContain("Reload the front page and try again.");
+    const links = [...stale!.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    expect(links).toEqual(["/", "/archive"]);
+    expect(container.querySelector(".investigate-retry")).toBeNull();
+    expect(container.querySelector(".investigate-status")).toBeNull();
+    expect(container.querySelector(".investigation-report")).toBeNull();
+  });
+
   it("offers a retry after a failed start and renders the retried report", async () => {
     let posts = 0;
     const fetch = vi.fn(async (_input: string, init?: RequestInit) => {

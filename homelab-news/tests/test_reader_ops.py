@@ -14,7 +14,9 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import article_snapshots
 import blotter as blotter_module
+import investigations
 import reader_ops
 from templates import update_howto
 
@@ -82,6 +84,11 @@ class ReaderOpsTestCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
             self.paths[attribute] = path
+        self.snapshots_path = os.path.join(self.root, "article_snapshots.json")
+        snapshots_patcher = patch.object(
+            article_snapshots, "ARTICLE_SNAPSHOTS_FILE", self.snapshots_path)
+        snapshots_patcher.start()
+        self.addCleanup(snapshots_patcher.stop)
         cache_patcher = patch.object(blotter_module, "_cache", None)
         cache_patcher.start()
         self.addCleanup(cache_patcher.stop)
@@ -173,6 +180,23 @@ class CurrentTests(ReaderOpsTestCase):
         body = self.client.get("/api/reader/current").json()
 
         self.assertIs(body["edition"]["live"], True)
+
+    def test_current_records_snapshots_for_the_rolling_edition(self):
+        _write_json(self.paths["ROLLING_FILE"], {
+            "built_at": "2026-11-27T12:00:00+00:00",
+            "generation_status": "ok",
+            "newspaper": [{"headline": "Rolling Snapshot Story",
+                           "blurb": "Rolling blurb", "section": "Weather"}],
+        })
+
+        self.client.get("/api/reader/current")
+
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            entries = json.load(handle)["articles"]
+        article_id = investigations.article_fingerprint(
+            {"headline": "Rolling Snapshot Story", "blurb": "Rolling blurb"})
+        self.assertEqual(entries[article_id]["date"], "2026-11-27")
+        self.assertEqual(entries[article_id]["section"], "Weather")
 
     def test_current_uses_eastern_date_for_evening_build(self):
         # 00:07 UTC on Nov 28 is still the evening of Nov 27 in Eastern time.

@@ -25,6 +25,7 @@ from config import (
     ARCHIVE_DIR, EVENT_LEDGER_FILE, OLLAMA_TIMEOUT, ROLLING_FILE, TODAY_FILE,
     VLLM_MODEL, VLLM_URL,
 )
+import article_snapshots
 from investigations import article_fingerprint, incident_key, investigate_story, story_eligibility
 from privacy import redact_data
 from reader_ops import find_investigation_by_incident_key, find_investigation_report
@@ -38,6 +39,8 @@ MAX_ACTIVE = 4
 MAX_EVENTS = 1000
 MAX_JOBS = 64
 FAILED_REASON = "The investigation desk could not produce a report."
+STALE_REASON = ("This story is no longer in the current edition. "
+                "Reload the front page and try again.")
 
 # Edition dates follow the newsroom calendar (Eastern time), not UTC, so an
 # evening edition built after midnight UTC keeps its local publication date.
@@ -98,7 +101,8 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
     """Return ``(article, record)`` for ARTICLE_ID in DATE's edition, else ``(None, None)``.
 
     Live documents come first because they may be newer than the archived copy of
-    the same date; the archive file covers older editions.
+    the same date; the archive file covers older editions. A retired live id falls
+    back to its snapshot with an empty record: story-only evidence, no edition copy.
     """
     paths = (TODAY_FILE, ROLLING_FILE, os.path.join(ARCHIVE_DIR, f"{date}.json"))
     for path in paths:
@@ -111,6 +115,9 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
         for article in articles:
             if isinstance(article, dict) and article_fingerprint(article) == article_id:
                 return article, record
+    snapshot = article_snapshots.find(article_id, date)
+    if snapshot is not None:
+        return snapshot, {}
     return None, None
 
 
@@ -263,7 +270,7 @@ async def start_investigation(request: Request):
 
     article, record = await asyncio.to_thread(find_article, article_id, date)
     if article is None:
-        return JSONResponse({"status": "error", "reason": "Article not found."},
+        return JSONResponse({"status": "stale", "reason": STALE_REASON},
                             status_code=404)
 
     story = _story(article)

@@ -22,6 +22,7 @@ from config import (
     LIBRARY_SCAN_FILE, PERIODIC_FILE, RECENT_MEDIA_FILE, REFRESH_INTERVAL, ROLLING_FILE,
     TREND_INTELLIGENCE_FILE, UPDATES_FILE,
 )
+import article_snapshots
 from investigations import group_related_investigations
 import media
 from privacy import redact_data
@@ -201,6 +202,7 @@ def current_edition():
             edition = project_edition(record)
             edition["date"] = _record_date(record)
             edition["live"] = True
+            article_snapshots.remember([edition])
     return JSONResponse(
         {"edition": edition, "built_at": built_at, "refresh_interval": REFRESH_INTERVAL},
         headers=_cache_headers(None),

@@ -1998,6 +1998,7 @@ button:focus-visible {
 }
 
 .investigate-ineligible,
+.investigate-stale,
 .investigate-busy,
 .investigate-error {
   margin: 20px 0;
@@ -2027,7 +2028,16 @@ button:focus-visible {
   color: var(--warn);
 }
 
+.investigate-stale-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .investigate-ineligible-reason,
+.investigate-stale-reason,
 .investigate-busy p,
 .investigate-error p {
   margin: 0 0 8px;

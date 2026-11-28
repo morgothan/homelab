@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import article_snapshots
+import investigations
 import reader_api
 import storage
 from articles import SECTION_ORDER
@@ -77,7 +79,9 @@ class ReaderApiTestCase(unittest.TestCase):
         os.makedirs(self.archive_dir)
         self.index_path = os.path.join(self.archive_dir, "index.json")
         self.search_path = os.path.join(self.root, "search_index.db")
+        self.snapshots_path = os.path.join(self.root, "article_snapshots.json")
         for module, attribute, value in (
+            (article_snapshots, "ARTICLE_SNAPSHOTS_FILE", self.snapshots_path),
             (reader_api, "READER_FEED_FILE", self.feed_path),
             (reader_api, "TODAY_FILE", self.today_path),
             (reader_api, "ROLLING_FILE", self.rolling_path),
@@ -157,6 +161,43 @@ class FeedTests(ReaderApiTestCase):
                          ["2026-11-28", "2026-11-27"])
         self.assertEqual(payload["editions"][0]["lead"]["headline"], "Live Edition")
         self.assertEqual(payload["next_before"], "2026-11-26")
+
+    def test_feed_records_snapshots_for_the_live_edition_only(self):
+        self._write_feed([_edition("2026-11-27", ["Archive Twenty Seven"])])
+        _write_json(self.today_path, _today("2026-11-28", "Live Edition"))
+
+        self.client.get("/api/reader/feed")
+
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            entries = json.load(handle)["articles"]
+        live_id = investigations.article_fingerprint({"headline": "Live Edition", "blurb": ""})
+        self.assertEqual(set(entries), {live_id})
+        self.assertEqual(entries[live_id]["date"], "2026-11-28")
+        self.assertEqual(entries[live_id]["headline"], "Live Edition")
+
+    def test_cursor_page_records_the_live_edition_it_serves(self):
+        self._write_feed([_edition("2026-11-26", ["Archive Twenty Six"])])
+        _write_json(self.today_path, _today("2026-11-27", "Live Cursor Edition"))
+
+        payload = self.client.get("/api/reader/feed", params={"before": "2026-11-27"}).json()
+
+        self.assertEqual(payload["editions"][0]["date"], "2026-11-27")
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            entries = json.load(handle)["articles"]
+        live_id = investigations.article_fingerprint(
+            {"headline": "Live Cursor Edition", "blurb": ""})
+        self.assertEqual(entries[live_id]["date"], "2026-11-27")
+
+    def test_archive_day_live_fallback_records_snapshots(self):
+        _write_json(self.today_path, _today("2026-11-28", "Live Fallback Edition"))
+
+        self.client.get("/api/reader/archive/2026-11-28")
+
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            entries = json.load(handle)["articles"]
+        live_id = investigations.article_fingerprint(
+            {"headline": "Live Fallback Edition", "blurb": ""})
+        self.assertEqual(entries[live_id]["date"], "2026-11-28")
 
     def test_live_edition_uses_eastern_date_for_evening_build(self):
         # 00:07 UTC on Nov 28 is still the evening of Nov 27 in Eastern time.

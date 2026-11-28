@@ -15,6 +15,7 @@ import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import article_snapshots
 import investigations
 import reader_on_demand
 
@@ -61,8 +62,10 @@ class OnDemandTestCase(unittest.TestCase):
         self.archive_dir = os.path.join(self.root, "archive")
         os.makedirs(self.archive_dir)
         self.events_path = os.path.join(self.root, "events.json")
+        self.snapshots_path = os.path.join(self.root, "article_snapshots.json")
         self.jobs = {}
         for module, attribute, value in (
+            (article_snapshots, "ARTICLE_SNAPSHOTS_FILE", self.snapshots_path),
             (reader_on_demand, "TODAY_FILE", self.today_path),
             (reader_on_demand, "ROLLING_FILE", self.rolling_path),
             (reader_on_demand, "ARCHIVE_DIR", self.archive_dir),
@@ -271,14 +274,15 @@ class StartTests(OnDemandTestCase):
             self.assertNotEqual(lookup.call_args.args[0], "")
             investigate.assert_not_called()
 
-    def test_unknown_article_is_a_404(self):
+    def test_unknown_article_is_a_stale_404(self):
         self._write_live()
         client = TestClient(_app())
 
         response = self._start(client, article_id="f" * 20)
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json()["status"], "error")
+        self.assertEqual(response.json()["status"], "stale")
+        self.assertEqual(response.json()["reason"], reader_on_demand.STALE_REASON)
 
     def test_archive_record_is_searched_when_no_live_edition_matches(self):
         self._write_archive()
@@ -318,6 +322,51 @@ class StartTests(OnDemandTestCase):
 
         self.assertEqual(investigate.await_args.kwargs["issues"], [])
         self.assertEqual(investigate.await_args.kwargs["events"], [])
+
+    def _remember(self, article, date=DATE):
+        article_snapshots.remember([{
+            "date": date,
+            "live": True,
+            "lead": {**article, "article_id": investigations.article_fingerprint(article)},
+            "sections": [],
+        }])
+
+    def test_retired_live_id_schedules_from_its_snapshot_with_empty_evidence(self):
+        snapshot = {"headline": "Retired Resolver Story",
+                    "blurb": "A resolver agent crashed before the rebuild.",
+                    "section": "Public Works"}
+        self._remember(snapshot)
+        article_id = investigations.article_fingerprint(snapshot)
+
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                response = self._start(client, article_id=article_id)
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(response.json()["story"], snapshot)
+                self.assertIn(response.json()["status"], ("queued", "running"))
+                job = self.jobs[f"{DATE}:{article_id}"]
+                self.assertEqual(job["issues"], [])
+                self.assertEqual(job["correlations"], [])
+                self.assertEqual(job["article"], snapshot)
+                self.assertEqual(self._poll(client, article_id=article_id).json()["status"],
+                                 "complete")
+
+        self.assertEqual(investigate.await_args.kwargs["issues"], [])
+        self.assertEqual(investigate.await_args.kwargs["article"], snapshot)
+
+    def test_snapshot_for_another_date_is_stale(self):
+        snapshot = {"headline": "Yesterday Resolver Story",
+                    "blurb": "Observed a day earlier.",
+                    "section": "Public Works"}
+        self._remember(snapshot, date="2026-11-26")
+
+        client = TestClient(_app())
+        response = self._start(client, article_id=investigations.article_fingerprint(snapshot))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["status"], "stale")
+        self.assertEqual(self.jobs, {})
 
     def test_events_retain_the_newest_first_slice(self):
         count = reader_on_demand.MAX_EVENTS + 1

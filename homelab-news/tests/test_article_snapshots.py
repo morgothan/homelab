@@ -1,0 +1,134 @@
+"""Article snapshots: remembered live story text, bounded store, and lookup."""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import article_snapshots
+import investigations
+
+
+def _article(headline, blurb="", section="Weather"):
+    return {"headline": headline, "blurb": blurb, "section": section}
+
+
+def _edition(date_str, live=True, lead=None, sections=None, built_at=None):
+    return {
+        "date": date_str,
+        "built_at": built_at or f"{date_str}T12:00:00+00:00",
+        "lead": lead,
+        "sections": sections or [],
+        "live": live,
+    }
+
+
+def _projected(article):
+    return {
+        "article_id": investigations.article_fingerprint(article),
+        **article,
+    }
+
+
+class ArticleSnapshotsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = os.path.join(self.temp.name, "article_snapshots.json")
+        patcher = patch.object(article_snapshots, "ARTICLE_SNAPSHOTS_FILE", self.path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _stored(self):
+        with open(self.path, encoding="utf-8") as handle:
+            return json.load(handle)
+
+
+class RememberTests(ArticleSnapshotsTestCase):
+    def test_remember_records_live_lead_and_section_story_fields(self):
+        lead = _projected(_article("Lead Story", "Lead blurb", "Weather"))
+        story = _projected(_article("Section Story", "Section blurb", "City Hall"))
+        edition = _edition("2026-11-27", lead=lead,
+                          sections=[{"name": "City Hall", "articles": [story]}])
+
+        article_snapshots.remember([edition])
+
+        stored = self._stored()["articles"]
+        self.assertEqual(set(stored), {lead["article_id"], story["article_id"]})
+        entry = stored[story["article_id"]]
+        self.assertEqual(entry["date"], "2026-11-27")
+        self.assertEqual(entry["headline"], "Section Story")
+        self.assertEqual(entry["blurb"], "Section blurb")
+        self.assertEqual(entry["section"], "City Hall")
+        self.assertTrue(entry["captured_at"])
+
+    def test_remember_ignores_archived_and_malformed_editions(self):
+        article = _projected(_article("Archived Story"))
+        article_snapshots.remember([
+            _edition("2026-11-26", live=False, lead=article),
+            {"date": "", "live": True, "lead": _projected(_article("Dateless"))},
+            "not-an-edition",
+        ])
+
+        self.assertFalse(os.path.exists(self.path))
+        self.assertIsNone(article_snapshots.find(article["article_id"], "2026-11-26"))
+
+    def test_remember_keeps_the_first_snapshot_for_an_id(self):
+        article = _projected(_article("Stable Story", "Original blurb"))
+        article_snapshots.remember([_edition("2026-11-27", lead=article)])
+        article_snapshots.remember([_edition("2026-11-27", lead=article)])
+
+        entries = self._stored()["articles"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[article["article_id"]]["blurb"], "Original blurb")
+
+    def test_remember_redacts_credentials_from_story_text(self):
+        article = _projected(_article("Leaky Story", "api_key=hunter2 appeared in logs"))
+        article_snapshots.remember([_edition("2026-11-27", lead=article)])
+
+        entry = self._stored()["articles"][article["article_id"]]
+        self.assertNotIn("hunter2", entry["blurb"])
+        self.assertIn("[REDACTED]", entry["blurb"])
+
+    def test_remember_caps_the_store_at_the_newest_entries(self):
+        editions = [
+            _edition("2026-11-27", lead=_projected(_article(f"Story {index}")))
+            for index in range(article_snapshots.MAX_SNAPSHOTS + 5)
+        ]
+
+        article_snapshots.remember(editions)
+
+        entries = self._stored()["articles"]
+        self.assertEqual(len(entries), article_snapshots.MAX_SNAPSHOTS)
+        self.assertNotIn(
+            investigations.article_fingerprint({"headline": "Story 0", "blurb": ""}),
+            entries,
+        )
+        self.assertIn(
+            investigations.article_fingerprint({"headline": "Story 504", "blurb": ""}),
+            entries,
+        )
+
+
+class FindTests(ArticleSnapshotsTestCase):
+    def test_find_returns_story_copy_for_a_matching_date(self):
+        article = _projected(_article("Found Story", "Found blurb", "Public Works"))
+        article_snapshots.remember([_edition("2026-11-27", lead=article)])
+
+        found = article_snapshots.find(article["article_id"], "2026-11-27")
+
+        self.assertEqual(found, {"headline": "Found Story", "blurb": "Found blurb",
+                                 "section": "Public Works"})
+
+    def test_find_rejects_a_date_mismatch(self):
+        article = _projected(_article("Yesterday Story"))
+        article_snapshots.remember([_edition("2026-11-26", lead=article)])
+
+        self.assertIsNone(article_snapshots.find(article["article_id"], "2026-11-27"))
+
+    def test_find_returns_none_for_an_unknown_id(self):
+        self.assertIsNone(article_snapshots.find("0" * 20, "2026-11-27"))
