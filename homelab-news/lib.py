@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -20,7 +21,7 @@ from typing import Optional
 import httpx
 
 from config import (
-    EVENT_LEDGER_FILE, INVESTIGATIONS_FILE, TODAY_FILE,
+    INVESTIGATIONS_FILE, TODAY_FILE,
     UPDATE_DETECTION_STATE_FILE, UPDATES_FILE, VLLM_MODEL, VLLM_URL,
 )
 from homelab_news.capabilities import configured_capabilities
@@ -468,7 +469,13 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
         UPDATE_DETECTION_STATE_FILE,
         attempt_at,
     )
-    ledger = append_events(EVENT_LEDGER_FILE, cycle_events)
+    try:
+        ledger = append_events(cycle_events)
+    except sqlite3.Error as error:
+        # A locked or full store must not cost the cycle: correlate this cycle's events.
+        log.error("Event ledger append failed; using this cycle's events only: %s", error)
+        ledger = sorted(cycle_events, key=lambda event: str(event.get("observed_at") or ""),
+                        reverse=True)
     correlation_cutoff = since - timedelta(minutes=10)
     recent_events = events_since(ledger[:1000], correlation_cutoff)
     correlations = correlate_events(recent_events)
@@ -551,7 +558,13 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
             llm_url=VLLM_URL,
             llm_model=VLLM_MODEL,
         )
-        new_reports = persist_investigations(investigations)
+        try:
+            new_reports = persist_investigations(investigations)
+        except sqlite3.Error as error:
+            # The reports still publish with this edition. A later cycle that reuses them
+            # from the 24 h investigation cache archives (and retains) them then.
+            log.error("Investigation archive write failed; publishing reports unarchived: %s", error)
+            new_reports = []
         if new_reports:
             await hindsight_retain_investigations(new_reports)
 

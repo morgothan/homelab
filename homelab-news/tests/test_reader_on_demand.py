@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -16,7 +17,9 @@ import httpx
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import article_snapshots
+import config
 import investigations
+import newsroom_db
 import reader_on_demand
 
 
@@ -69,7 +72,10 @@ class OnDemandTestCase(unittest.TestCase):
             (reader_on_demand, "TODAY_FILE", self.today_path),
             (reader_on_demand, "ROLLING_FILE", self.rolling_path),
             (reader_on_demand, "ARCHIVE_DIR", self.archive_dir),
-            (reader_on_demand, "EVENT_LEDGER_FILE", self.events_path),
+            # The db is fresh per test, so an events.json written before the
+            # first ledger read seeds it through the one-time migration.
+            (config, "NEWSROOM_DB", os.path.join(self.root, "newsroom.db")),
+            (config, "EVENT_LEDGER_FILE", self.events_path),
             (reader_on_demand, "VLLM_URL", "http://model"),
             (reader_on_demand, "VLLM_MODEL", "local"),
             (reader_on_demand, "_jobs", self.jobs),
@@ -81,6 +87,10 @@ class OnDemandTestCase(unittest.TestCase):
             patcher = patch.object(module, attribute, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+        # Keep the migration INFO line from events.json seeding out of test output.
+        newsroom_db.log.setLevel(logging.WARNING)
+        self.addCleanup(newsroom_db.log.setLevel, logging.NOTSET)
 
     def _write_live(self, article=ARTICLE, issues=None):
         _write_json(self.today_path, {
@@ -609,7 +619,11 @@ class RouterTests(unittest.TestCase):
     def test_router_is_included_in_web_app(self):
         import web
 
-        with TestClient(web.app) as client:
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(config, "NEWSROOM_DB", os.path.join(tmp, "newsroom.db")), \
+                patch.object(config, "INVESTIGATIONS_ARCHIVE_FILE", os.path.join(tmp, "archive.json")), \
+                patch.object(investigations, "_grouped_cache", None), \
+                TestClient(web.app) as client:
             response = client.get(f"/api/reader/investigations/status/{'f' * 20}",
                                   params={"date": "2026-01-01"})
 

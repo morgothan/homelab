@@ -1,19 +1,18 @@
 """Automatic, read-only incident triage and evidence synthesis."""
 
 import asyncio
-import fcntl
 import hashlib
 import json
 import logging
-import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import config
+import newsroom_db
 from storage import load_json, save_json
 from privacy import redact_data, redact_spaced_credentials, sanitize_for_llm
-from reader_common import clean, load_redacted, text
+from reader_common import clean, text
 
 log = logging.getLogger(__name__)
 
@@ -127,9 +126,7 @@ def incident_key(article: dict[str, Any], issues: list[dict[str, Any]]) -> str |
 
 def _recent_incident_reports(cutoff: datetime) -> dict[str, dict[str, Any]]:
     """Map incident keys to their newest archived report investigated since CUTOFF."""
-    archive = load_json(config.INVESTIGATIONS_ARCHIVE_FILE) or []
-    if not isinstance(archive, list):
-        return {}
+    archive = newsroom_db.investigations_all()
     recent: dict[str, dict[str, Any]] = {}
     for report in reversed(archive):  # newest reports are appended last
         if not isinstance(report, dict):
@@ -193,35 +190,32 @@ def group_related_investigations(reports: list[dict[str, Any]]) -> list[dict[str
     return [{"reports": g["reports"], "count": g["count"]} for g in groups]
 
 
-# The ~20 MB investigation archive is parsed and grouped once per archive mtime;
+# The investigation archive is loaded and grouped once per database revision;
 # list, group, detail and the on-demand lookups all read from this cache.
-_grouped_cache: tuple[str, int | None, list[dict], list[dict]] | None = None
+_grouped_cache: tuple[str, tuple[int, int], list[dict], list[dict]] | None = None
 
 
 def grouped_archive() -> tuple[list[dict], list[dict]]:
-    """Return ``(reports, groups)``, reparsing only when the archive mtime changes."""
+    """Return ``(reports, groups)``, reloading only when the archive revision changes."""
     global _grouped_cache
-    path = config.INVESTIGATIONS_ARCHIVE_FILE
-    try:
-        stamp = os.stat(path).st_mtime_ns
-    except OSError:
-        stamp = None
+    path = config.NEWSROOM_DB
+    revision = newsroom_db.investigations_revision()
     if (_grouped_cache is not None
             and _grouped_cache[0] == path
-            and _grouped_cache[1] == stamp):
+            and _grouped_cache[1] == revision):
         return _grouped_cache[2], _grouped_cache[3]
-    loaded = load_redacted(path)
-    reports = [report for report in loaded if isinstance(report, dict)] if isinstance(loaded, list) else []
+    loaded = redact_data(newsroom_db.investigations_all())
+    reports = [report for report in loaded if isinstance(report, dict)]
     groups = group_related_investigations(reports)
-    _grouped_cache = (path, stamp, reports, groups)
+    _grouped_cache = (path, revision, reports, groups)
     return reports, groups
 
 
 def find_investigation_report(report_id: str) -> dict | None:
     """Return the cached archived report whose id is REPORT_ID, or None.
 
-    Reads the mtime-cached grouped archive so polling and start requests do not
-    reparse the multi-megabyte investigation archive on every call.
+    Reads the revision-cached grouped archive so polling and start requests do not
+    reload the investigation archive on every call.
     """
     if not report_id:
         return None
@@ -528,7 +522,7 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
     report = _validate_report(raw, candidate, "Requested by reader")
     if not report:
         return None
-    # Parsing and rewriting the multi-megabyte archive must not stall the event loop.
+    # The SQLite write must not stall the event loop.
     appended = await asyncio.to_thread(persist_investigations, [report])
     if not appended:
         # The id is already archived (e.g. an earlier request persisted it): return
@@ -539,50 +533,14 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
     return report
 
 
-def _older_than(stamp: Any, cutoff: datetime) -> bool:
-    """True when STAMP parses to a time before CUTOFF; missing or bad stamps are kept."""
-    try:
-        moment = datetime.fromisoformat(str(stamp))
-    except ValueError:
-        return False
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment < cutoff
-
-
 def persist_investigations(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Merge REPORTS into the durable Investigation Desk archive.
 
-    Under an inter-process ``fcntl`` lock on ``INVESTIGATIONS_ARCHIVE_FILE``, loads the
-    existing archive list and appends only the reports whose ``id`` is not already present,
-    so repeated calls and concurrent workers are idempotent (no duplicates). Persists via
-    ``save_json`` (which applies redaction and atomic replace) and returns ONLY the newly
-    appended subset, so the caller retains exactly those to Hindsight. Existing reports older than
-    ``config.INVESTIGATION_RETENTION_DAYS`` are pruned in the same locked write (reports with
-    a missing or unparseable ``investigated_at`` are kept). Empty input is a
-    no-op that returns ``[]`` and leaves the archive untouched.
+    Appends only reports whose ``id`` is not already archived, so repeated calls and
+    concurrent workers are idempotent, and returns ONLY the newly appended subset, so
+    the caller retains exactly those to Hindsight. Reports older than
+    ``config.INVESTIGATION_RETENTION_DAYS`` are pruned in the same transaction (reports
+    with a missing or unparseable ``investigated_at`` are kept). Empty input is a no-op
+    that returns ``[]``. Values are redacted before they are stored.
     """
-    if not reports:
-        return []
-    path = config.INVESTIGATIONS_ARCHIVE_FILE
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    lock_path = f"{path}.lock"
-    with open(lock_path, "a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            existing = [r for r in (load_json(path) or []) if isinstance(r, dict) and r.get("id")]
-            present = {r["id"] for r in existing}
-            new_reports = [
-                r for r in reports
-                if isinstance(r, dict) and r.get("id") and r["id"] not in present
-            ]
-            cutoff = datetime.now(timezone.utc) - timedelta(days=config.INVESTIGATION_RETENTION_DAYS)
-            kept = [r for r in existing if not _older_than(r.get("investigated_at"), cutoff)]
-            if new_reports or len(kept) != len(existing):
-                archive = kept + new_reports
-                save_json(path, archive)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-    return new_reports
+    return newsroom_db.investigations_append(reports, config.INVESTIGATION_RETENTION_DAYS)

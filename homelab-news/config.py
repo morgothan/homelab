@@ -94,6 +94,10 @@ READER_FEED_FILE = os.path.join(DATA_DIR, "reader_feed.json")
 # so stale reader links can still reach the investigation desk.
 ARTICLE_SNAPSHOTS_FILE = os.path.join(DATA_DIR, "article_snapshots.json")
 SEARCH_INDEX_FILE = os.path.join(DATA_DIR, "search_index.db")
+# SQLite store for IP intel, investigation reports and the event ledger. The
+# IP_INTEL_FILE, INVESTIGATIONS_ARCHIVE_FILE and EVENT_LEDGER_FILE paths are
+# kept only as one-time migration sources (see newsroom_db).
+NEWSROOM_DB = os.getenv("NEWSROOM_DB", os.path.join(DATA_DIR, "newsroom.db"))
 INVESTIGATIONS_FILE = os.path.join(DATA_DIR, "investigations.json")
 INVESTIGATIONS_ARCHIVE_FILE = os.path.join(DATA_DIR, "investigations_archive.json")
 # Recurring log conditions already investigated within this window are reused

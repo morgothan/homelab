@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import reader
-from config import ARCHIVE_DIR, ARCHIVE_FILE, ARCHIVE_INDEX, READER_FEED_FILE, TODAY_FILE
+import newsroom_db
+from config import ARCHIVE_DIR, ARCHIVE_FILE, ARCHIVE_INDEX, DATA_DIR, READER_FEED_FILE, TODAY_FILE
 from hindsight import hindsight_retain_newspaper
 from storage import load_json, save_json
 from runtime import configure_logging
@@ -156,6 +157,8 @@ async def main() -> None:
                 await hindsight_retain_newspaper(yesterday, record["newspaper"])
         except Exception as e:
             log.error("Daily archive failed: %s", e)
+        # A live WAL database copied mid-write may be torn; Kopia snapshots this copy.
+        await asyncio.to_thread(newsroom_db.backup, os.path.join(DATA_DIR, "newsroom.backup.db"))
 
 
 if __name__ == "__main__":

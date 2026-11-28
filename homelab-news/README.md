@@ -96,7 +96,7 @@ newsroom lock (`/data/llm.lock`), so reader requests cannot overlap the automati
 edition or backfill LLM calls. Eligible substantive stories may be analyzed from
 story text alone when an older archive has no retained observations; routine
 updates, scanners, and media additions are refused without an LLM call. The report
-is persisted to `investigations_archive.json` under the article fingerprint, so a
+is persisted to the `investigations` table of `newsroom.db` under the article fingerprint, so a
 later click returns the cached result without another investigation.
 
 Generated articles use newspaper-style sections such as **City Hall**, **Public Safety**, **Weather**, **City Archives**, **Arts & Entertainment**, and **Public Works**. The most important item can be promoted to a lead story.
@@ -168,15 +168,15 @@ data/
   homelab_intel.json      # generated update intelligence
   periodic.json           # weekly, monthly, and yearly reports
   trend_intelligence.json # cached Hindsight reflection and deterministic window measurements
-  events.json             # normalized 90-day operational event ledger used for correlation
   container_state.json    # last observed image identities for real deployment transitions
   context.md              # optional operator-supplied LLM context
-  ip_intel.json           # cached IP intelligence
   media_events.json       # retained Seerr request and availability events
   recent_media.json       # hourly seven-day media list and resolved Jellyfin links
   search_index.db         # SQLite FTS5 index of archived article text, rebuilt when stale
+  newsroom.db             # SQLite (WAL) store: ip_intel, investigations, events tables (see below)
+  newsroom.db.init.lock   # empty lock file serializing first-start schema setup across workers
+  newsroom.backup.db      # consistent copy of newsroom.db written once per daily run, for backups
   investigations.json    # cached automatic read-only incident investigations
-  investigations_archive.json # Investigation Desk report log (idempotent; pruned to INVESTIGATION_RETENTION_DAYS, Hindsight keeps retained copies)
   archive/
     index.json            # lightweight archive index
     YYYY-MM-DD.json       # one archived edition per day
@@ -195,6 +195,32 @@ Hindsight recall is also scoped to the highest-signal services in the current cy
 
 `archive.json` is a legacy format. The daily worker migrates it to per-day files at startup and renames the old file with a `.migrated` suffix.
 
+`newsroom.db` (path set by `NEWSROOM_DB`) holds the three stores that used to be
+large, frequently rewritten JSON files. Every value is credential-redacted before
+it is written:
+
+- `ip_intel`: cached IP intelligence for the Police Blotter, one row per IP.
+- `investigations`: the Investigation Desk report log, idempotent by report id and
+  pruned to `INVESTIGATION_RETENTION_DAYS` (Hindsight keeps retained copies).
+- `events`: the normalized 90-day operational event ledger used for correlation,
+  capped at 20,000 events.
+
+On first use, each store imports its legacy file (`ip_intel.json`,
+`investigations_archive.json`, `events.json`) once and renames it with a
+`.migrated` suffix. A file that cannot be parsed is logged, left in place and not
+imported. The daily worker writes `newsroom.backup.db` after each archive run with
+`VACUUM INTO`; back up that copy rather than the live database, whose WAL files
+may be mid-write.
+
+To import a legacy file again (for example after fixing a malformed one), stop the
+service and delete its marker row first:
+`sqlite3 newsroom.db "DELETE FROM meta WHERE key = 'migrated:<store>'"`, where
+`<store>` is `ip_intel`, `investigations` or `events`. A store that already holds
+rows keeps them; the re-import adds only ids it lacks. To roll back to a release
+that used the JSON files, stop the service and rename each `*.migrated` file back
+to its original name. Anything written to `newsroom.db` after the deploy is not in
+those files and is lost on rollback.
+
 ## Configuration
 
 All configuration is supplied through environment variables. Values containing credentials should come from a secret manager or Docker secrets and must not be committed.
@@ -205,6 +231,7 @@ All configuration is supplied through environment variables. Values containing c
 |----------|-------------|---------|
 | `SITE_NAME` | Publication name reported by `/api/reader/meta`; the Solid client masthead is a literal in `reader/src/config.ts` | `The Sketchy As Fuckistan Times` |
 | `DATA_DIR` | Persistent state directory | `/data` |
+| `NEWSROOM_DB` | SQLite store for IP intel, investigation reports and the event ledger | `$DATA_DIR/newsroom.db` |
 | `READER_STATIC_DIR` | Directory holding the built Solid reader (shell and hashed assets) | `/reader-static` |
 | `VLLM_URL` | Base URL of the OpenAI-compatible inference endpoint (served by vLLM or TensorFold) | Empty |
 | `VLLM_MODEL` | Model identifier sent to the inference endpoint | Empty |

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import config
 import lib
 import hindsight
 from security import _collect_issues, _group_by_ip, _label_sip_phone_prefix
@@ -227,10 +228,11 @@ class CorrelationTests(unittest.TestCase):
             "severity": "warn",
             "attributes": {},
         }
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "events.json")
-            append_events(path, [event])
-            retained = append_events(path, [event])
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(config, "NEWSROOM_DB", os.path.join(tmp, "newsroom.db")), \
+                patch.object(config, "EVENT_LEDGER_FILE", os.path.join(tmp, "events.json")):
+            append_events([event])
+            retained = append_events([event])
         self.assertEqual(len(retained), 1)
 
     def test_container_transition_requires_a_prior_image_identity(self):

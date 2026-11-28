@@ -4,11 +4,23 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import config
+import newsroom_db
 import trend_intelligence
+
+
+@contextmanager
+def _ledger(directory, events):
+    """Point the newsroom db at DIRECTORY and seed its event ledger with EVENTS."""
+    with patch.object(config, "NEWSROOM_DB", os.path.join(directory, "newsroom.db")), \
+            patch.object(config, "EVENT_LEDGER_FILE", os.path.join(directory, "events.json")):
+        newsroom_db.events_append(events)
+        yield
 
 
 class TrendIntelligenceTests(unittest.TestCase):
@@ -70,7 +82,7 @@ class TrendIntelligenceTests(unittest.TestCase):
                     {"headline": "One", "section": "City Hall"},
                     {"headline": "Two", "section": "Public Safety"},
                 ]}, target)
-            with patch.object(trend_intelligence, "ARCHIVE_DIR", archive_dir):
+            with patch.object(trend_intelligence, "ARCHIVE_DIR", archive_dir), _ledger(directory, []):
                 measurements = trend_intelligence.build_measurements([today])
 
         self.assertEqual(measurements["7d"]["editions"], 1)
@@ -85,16 +97,13 @@ class TrendIntelligenceTests(unittest.TestCase):
             with open(os.path.join(archive_dir, f"{today}.json"), "w", encoding="utf-8") as target:
                 json.dump({"newspaper": []}, target)
             now = trend_intelligence.datetime.now(trend_intelligence.timezone.utc)
-            events_path = os.path.join(directory, "events.json")
-            with open(events_path, "w", encoding="utf-8") as target:
-                json.dump([
-                    {"service": "traefik", "observed_at": now.isoformat(),
-                     "event_type": "security.ban_started", "severity": "warn", "attributes": {}},
-                    {"service": "traefik", "observed_at": now.isoformat(),
-                     "event_type": "security.ban_started", "severity": "error", "attributes": {}},
-                ], target)
             with patch.object(trend_intelligence, "ARCHIVE_DIR", archive_dir), \
-                 patch.object(trend_intelligence, "EVENT_LEDGER_FILE", events_path):
+                 _ledger(directory, [
+                    {"event_id": "warn", "service": "traefik", "observed_at": now.isoformat(),
+                     "event_type": "security.ban_started", "severity": "warn", "attributes": {}},
+                    {"event_id": "error", "service": "traefik", "observed_at": now.isoformat(),
+                     "event_type": "security.ban_started", "severity": "error", "attributes": {}},
+                 ]):
                 measurements = trend_intelligence.build_measurements([today])
 
         self.assertEqual(measurements["7d"]["operational_events"], 2)
@@ -111,14 +120,11 @@ class TrendIntelligenceTests(unittest.TestCase):
             with open(os.path.join(archive_dir, f"{today}.json"), "w", encoding="utf-8") as target:
                 json.dump({"newspaper": []}, target)
             stale = trend_intelligence.datetime.now(trend_intelligence.timezone.utc) - trend_intelligence.timedelta(days=10)
-            events_path = os.path.join(directory, "events.json")
-            with open(events_path, "w", encoding="utf-8") as target:
-                json.dump([
-                    {"service": "traefik", "observed_at": stale.isoformat(),
-                     "event_type": "security.ban_started", "severity": "warn", "attributes": {}},
-                ], target)
             with patch.object(trend_intelligence, "ARCHIVE_DIR", archive_dir), \
-                 patch.object(trend_intelligence, "EVENT_LEDGER_FILE", events_path):
+                 _ledger(directory, [
+                    {"event_id": "stale", "service": "traefik", "observed_at": stale.isoformat(),
+                     "event_type": "security.ban_started", "severity": "warn", "attributes": {}},
+                 ]):
                 measurements = trend_intelligence.build_measurements([today])
 
         self.assertEqual(measurements["7d"]["operational_events"], 0)
@@ -131,7 +137,8 @@ class TrendIntelligenceTests(unittest.TestCase):
                 json.dump({"overview": "Previous"}, destination)
             with patch.object(trend_intelligence, "TREND_INTELLIGENCE_FILE", target), \
                  patch.object(trend_intelligence, "_archive_dates", return_value=["2026-08-20"]), \
-                 patch.object(trend_intelligence, "reflect_on_trends", AsyncMock(return_value=None)):
+                 patch.object(trend_intelligence, "reflect_on_trends", AsyncMock(return_value=None)), \
+                 _ledger(directory, []):
                 result = asyncio.run(trend_intelligence.refresh_trend_intelligence())
             with open(target, encoding="utf-8") as source:
                 persisted = json.load(source)

@@ -44,7 +44,7 @@ class ParseAccessLogTests(unittest.TestCase):
         self.assertEqual(self.parse(_line(403, ts=old)), {})
 
     def test_non_json_and_allowlisted_dropped(self):
-        raw = ['"DownstreamStatus":403 not json', _line(403, ip="192.168.1.9"), _line(200)]
+        raw = ['"DownstreamStatus":403 not json', _line(403, ip="10.0.0.9"), _line(200)]
         self.assertEqual(self.parse(*raw), {})
 
     def test_missing_host_or_bad_timestamp_dropped(self):
@@ -177,13 +177,13 @@ class AsnBlockTests(unittest.TestCase):
         }
         state = {"banned_asns": {"AS500": {}}}
 
-        def fake_load(path):
-            return intel if path == security.IP_INTEL_FILE else state
-
         bans = [{"ip": ip} for ip in intel]
         bans.append({"ip": "203.0.113.99", "source": "crowdsec", "cs_origin": "CAPI"})
-        with patch.object(security, "load_json", side_effect=fake_load):
+        with patch.object(security.newsroom_db, "ip_intel_load", return_value=intel) as load, \
+                patch.object(security, "load_json", return_value=state):
             out = security._suggest_asn_blocks(bans)
+        # Only the banned IPs are read from the store, never the whole cache.
+        self.assertEqual(set(load.call_args.args[0]), {ban["ip"] for ban in bans})
         self.assertEqual([s["asn"] for s in out], ["AS16509", "AS100"])  # equal ip_count: higher avg abuse first
         self.assertEqual(out[1]["org"], "Evil Co")
         self.assertEqual(out[1]["avg_abuse"], 95.0)
@@ -191,7 +191,7 @@ class AsnBlockTests(unittest.TestCase):
         self.assertFalse(out[1]["large_asn"])
 
     def test_suggest_returns_empty_when_cache_unreadable(self):
-        with patch.object(security, "load_json", side_effect=OSError("x")):
+        with patch.object(security.newsroom_db, "ip_intel_load", side_effect=OSError("x")):
             self.assertEqual(security._suggest_asn_blocks([{"ip": "203.0.113.1"}]), [])
 
 

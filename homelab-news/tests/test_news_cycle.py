@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import config
 import lib
 import llm
 import daily
@@ -224,7 +226,8 @@ class OperationalAlertFallbackTests(unittest.TestCase):
             with (
                 patch.multiple(lib, **checks),
                 patch.object(lib, "UPDATES_FILE", target + ".updates"),
-                patch.object(lib, "EVENT_LEDGER_FILE", target + ".events"),
+                patch.object(config, "NEWSROOM_DB", target + ".db"),
+                patch.object(config, "EVENT_LEDGER_FILE", target + ".events"),
                 patch.object(lib, "UPDATE_DETECTION_STATE_FILE", target + ".update_state"),
             ):
                 asyncio.run(lib.run_news_cycle(datetime.now(timezone.utc), target))
@@ -291,7 +294,8 @@ class NewsCyclePersistenceTests(unittest.TestCase):
         with (
             patch.multiple(lib, **checks),
             patch.object(lib, "UPDATES_FILE", target_file + ".updates"),
-            patch.object(lib, "EVENT_LEDGER_FILE", target_file + ".events"),
+            patch.object(config, "NEWSROOM_DB", target_file + ".db"),
+            patch.object(config, "EVENT_LEDGER_FILE", target_file + ".events"),
             patch.object(lib, "UPDATE_DETECTION_STATE_FILE", target_file + ".update_state"),
         ):
             asyncio.run(lib.run_news_cycle(datetime.now(timezone.utc), target_file))
@@ -354,6 +358,37 @@ class NewsCyclePersistenceTests(unittest.TestCase):
             self.assertNotIn("generation_error", result)
             self.assertNotEqual(result["built_at"], "2026-08-14T12:00:00+00:00")
 
+    def test_store_failures_do_not_abort_the_cycle(self):
+        # A locked/full newsroom db must not throw away the cycle's finished LLM work.
+        import correlations
+        import hindsight
+        import investigations
+
+        report = {"id": "r1", "headline": "Resolver Agent Failed", "finding": "Cause A."}
+        locked = sqlite3.OperationalError("database is locked")
+        investigate = AsyncMock(return_value=[report])
+        retain = AsyncMock()
+        fresh = [{"headline": "Fresh", "blurb": "New", "section": "City Hall"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(correlations, "append_events", side_effect=locked), \
+                patch.object(investigations, "investigate_edition", investigate), \
+                patch.object(investigations, "persist_investigations", side_effect=locked), \
+                patch.object(hindsight, "hindsight_retain_investigations", retain):
+            target = os.path.join(tmp, "today.json")
+            with self.assertLogs(logging.getLogger("lib"), level="ERROR") as logs:
+                self._run_cycle(target, fresh)
+            with open(target) as f:
+                result = json.load(f)
+
+        self.assertEqual(result["newspaper"], fresh)
+        self.assertEqual(result["generation_status"], "ok")
+        self.assertEqual(result["investigations"], [report])
+        self.assertEqual(investigate.await_args.kwargs["events"], [])  # cycle events only
+        retain.assert_not_awaited()
+        messages = "\n".join(logs.output)
+        self.assertIn("Event ledger append failed", messages)
+        self.assertIn("Investigation archive write failed", messages)
+
     def test_disabled_features_do_not_call_optional_collectors(self):
         names = (
             "loki", "docker", "security", "prometheus", "backups",
@@ -385,7 +420,8 @@ class NewsCyclePersistenceTests(unittest.TestCase):
                     generate_newspaper=AsyncMock(return_value=[]),
                 ),
                 patch.object(lib, "UPDATES_FILE", os.path.join(tmp, "updates.json")),
-                patch.object(lib, "EVENT_LEDGER_FILE", os.path.join(tmp, "events.json")),
+                patch.object(config, "NEWSROOM_DB", os.path.join(tmp, "newsroom.db")),
+                patch.object(config, "EVENT_LEDGER_FILE", os.path.join(tmp, "events.json")),
                 patch.object(lib, "UPDATE_DETECTION_STATE_FILE", os.path.join(tmp, "state.json")),
             ):
                 asyncio.run(lib.run_news_cycle(datetime.now(timezone.utc), target))

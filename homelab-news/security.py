@@ -24,11 +24,12 @@ import docker
 
 from config import (
     ABUSEIPDB_KEY, CF_FAIL2BAN_STATE, CROWDSEC_KEY,
-    CROWDSEC_LAPI_KEY, CROWDSEC_LAPI_URL, IP_INTEL_FILE, IP_INTEL_TTL,
+    CROWDSEC_LAPI_KEY, CROWDSEC_LAPI_URL, IP_INTEL_TTL,
     LOG_HOURS, LOG_SUPPRESS_FILE, LOG_SUPPRESS_PATTERNS, LOKI_URL, TRAEFIK_ACCESS_LOG,
 )
 from homelab_news.collectors.loki import LokiCollector
-from storage import load_json, save_json
+import newsroom_db
+from storage import load_json
 from privacy import redact_text
 
 log = logging.getLogger(__name__)
@@ -590,7 +591,7 @@ async def enrich_ips(
     Always queries ip-api.com (free, no key) for geo + ASN + ISP/org.
     Optionally queries AbuseIPDB for abuse score if ABUSEIPDB_KEY is set.
     Optionally queries CrowdSec CTI for threat score + behaviors if CROWDSEC_KEY is set.
-    Results cached in /data/ip_intel.json so the blotter page stays fast.
+    Results cached in the newsroom database (ip_intel table) so the blotter page stays fast.
 
     abuse_only_ips: if provided, AbuseIPDB lookups are restricted to this set.
       Use to avoid querying preemptively-blocked IPs (e.g. CrowdSec-only bans)
@@ -599,7 +600,9 @@ async def enrich_ips(
     if not ips:
         return {}
 
-    cache: dict[str, dict] = load_json(IP_INTEL_FILE) or {}
+    # Only the requested IPs are read and only changed entries are written back.
+    cache: dict[str, dict] = await asyncio.to_thread(newsroom_db.ip_intel_load, ips)
+    changed: set[str] = set()
     now   = time.time()
     stale = [ip for ip in ips if ip not in cache or now - cache[ip].get("_ts", 0) > IP_INTEL_TTL]
     _stale_set = set(stale)  # O(1) lookups — stale can be 30k+ items, list membership is O(n²)
@@ -615,8 +618,6 @@ async def enrich_ips(
         ip for ip in ips
         if ip not in _stale_set and CROWDSEC_KEY and "crowdsec_score" not in cache.get(ip, {})
     ]
-
-    dirty = False
 
     if stale:
         # ── ip-api.com batch (free, no key, max 100 IPs per request) ─────────
@@ -646,7 +647,7 @@ async def enrich_ips(
                                 "org":          org,
                                 "asn":          asn_num,
                             }
-            dirty = True
+                            changed.add(ip)
         except Exception as e:
             log.warning("ip-api.com enrichment failed: %s", e)
 
@@ -671,7 +672,7 @@ async def enrich_ips(
                     cache[ip]["abuse_score"]   = data.get("abuseConfidenceScore", 0)
                     cache[ip]["abuse_reports"] = data.get("totalReports", 0)
                     cache[ip]["usage_type"]    = data.get("usageType", "")
-                    dirty = True
+                    changed.add(ip)
                 except Exception as e:
                     log.warning("AbuseIPDB lookup for %s failed: %s", ip, e)
 
@@ -697,7 +698,7 @@ async def enrich_ips(
                         cache[ip]["crowdsec_classifications"] = []
                         cache[ip]["crowdsec_is_tor"]          = False
                         cache[ip]["crowdsec_is_proxy"]        = False
-                        dirty = True
+                        changed.add(ip)
                         await asyncio.sleep(1.1)
                         continue
                     resp.raise_for_status()
@@ -714,13 +715,13 @@ async def enrich_ips(
                     ]
                     cache[ip]["crowdsec_is_tor"]          = cls.get("is_tor", False)
                     cache[ip]["crowdsec_is_proxy"]        = cls.get("is_proxy", False) or cls.get("is_vpn", False)
-                    dirty = True
+                    changed.add(ip)
                     await asyncio.sleep(1.1)
                 except Exception as e:
                     log.warning("CrowdSec lookup for %s failed: %s", ip, e)
 
-    if dirty:
-        save_json(IP_INTEL_FILE, cache)
+    if changed:
+        await asyncio.to_thread(newsroom_db.ip_intel_save, {ip: cache[ip] for ip in changed})
 
     return {ip: cache.get(ip, {}) for ip in ips}
 
@@ -1285,7 +1286,7 @@ def _suggest_asn_blocks(bans: list[dict]) -> list[dict]:
     are returned. Unknown/empty ASN fields are skipped.
     """
     try:
-        cache: dict[str, dict] = load_json(IP_INTEL_FILE) or {}
+        cache: dict[str, dict] = newsroom_db.ip_intel_load(b["ip"] for b in bans if b.get("ip"))
     except Exception:
         return []
 

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -13,7 +14,7 @@ from ssh_transport import ssh_run
 
 from config import (
     ADGUARD_PASSWORD, ADGUARD_URLS, ADGUARD_USERNAME, BESZEL_SSH_HOST, HERMES_SSH_HOST,
-    CONTAINER_STATE_FILE, EVENT_LEDGER_FILE, HOMEASSISTANT_TOKEN, HOMEASSISTANT_URL,
+    CONTAINER_STATE_FILE, HOMEASSISTANT_TOKEN, HOMEASSISTANT_URL,
     HOMELAB_INTEL_FILE,
     JELLYFIN_KEY, JELLYFIN_URL, PVE_SSH_HOST, REMOTE_HOSTS, SPARK_SSH_HOST,
     SPARK2_SSH_HOST,
@@ -882,9 +883,13 @@ async def run() -> None:
     from correlations import append_events, record_container_transitions
 
     transition_events = record_container_transitions(hosts, CONTAINER_STATE_FILE, now_ts)
-    append_events(EVENT_LEDGER_FILE, transition_events)
     if transition_events:
-        log.info("Recorded %d container image transition(s)", len(transition_events))
+        try:
+            append_events(transition_events)
+            log.info("Recorded %d container image transition(s)", len(transition_events))
+        except sqlite3.Error as error:
+            log.error("Event ledger append failed; %d container image transition(s) not recorded: %s",
+                      len(transition_events), error)
 
     # Changelog LLM for Docker image updates (sequential to avoid Ollama pile-up)
     for label, host in hosts.items():

@@ -12,7 +12,6 @@ import httpx
 from config import (
     ARCHIVE_DIR,
     ARCHIVE_INDEX,
-    EVENT_LEDGER_FILE,
     HINDSIGHT_BANK,
     HINDSIGHT_TIMEOUT,
     HINDSIGHT_URL,
@@ -23,6 +22,7 @@ from config import (
 )
 from config import APP_SETTINGS
 from articles import parse_llm_json
+import newsroom_db
 from correlations import events_since
 from llm import complete, _sanitize_for_llm
 from runtime import run_loop, configure_logging
@@ -61,7 +61,7 @@ def build_measurements(archive_dates: list[str]) -> dict[str, dict[str, Any]]:
     for trend findings.
     """
     today = datetime.now(timezone.utc).date()
-    all_events = load_json(EVENT_LEDGER_FILE) or []
+    all_events = newsroom_db.events_all()
     output: dict[str, dict[str, Any]] = {}
     for label, days in _WINDOWS.items():
         cutoff = today - timedelta(days=days - 1)

@@ -1,10 +1,12 @@
 import asyncio
 import json
+import logging
 import os
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,6 +14,29 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import hindsight
 import investigations
+import newsroom_db
+
+
+@contextmanager
+def _store(legacy_path):
+    """Point the newsroom db at a fresh file beside LEGACY_PATH.
+
+    A JSON archive already written at LEGACY_PATH seeds the db through the
+    one-time migration on first use.
+    """
+    db = os.path.join(os.path.dirname(legacy_path), "newsroom.db")
+    newsroom_db.log.setLevel(logging.WARNING)  # keep migration INFO out of test output
+    try:
+        with patch.object(investigations.config, "NEWSROOM_DB", db), \
+                patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", legacy_path):
+            yield
+    finally:
+        newsroom_db.log.setLevel(logging.NOTSET)
+
+
+def _archived(legacy_path):
+    with _store(legacy_path):
+        return newsroom_db.investigations_all()
 
 
 class InvestigationTests(unittest.TestCase):
@@ -55,7 +80,7 @@ class InvestigationTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             investigations, "_complete", AsyncMock(side_effect=[triage, analysis])
-        ) as complete:
+        ) as complete, _store(os.path.join(tmp, "investigations_archive.json")):
             path = os.path.join(tmp, "investigations.json")
             reports = asyncio.run(investigations.investigate_edition(
                 articles=[article], docker_issues=[], loki_issues=[issue], events=[], correlations=[],
@@ -171,7 +196,7 @@ class InvestigateStoryTests(unittest.TestCase):
     def test_success_persists_one_report_with_fingerprint_and_incident_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive_path = os.path.join(tmp, "archive.json")
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", archive_path), \
+            with _store(archive_path), \
                     patch.object(investigations, "_complete",
                                  AsyncMock(return_value=self.ANALYSIS)) as complete:
                 report = asyncio.run(investigations.investigate_story(
@@ -186,22 +211,21 @@ class InvestigateStoryTests(unittest.TestCase):
             self.assertEqual(complete.await_count, 1)
             self.assertEqual(complete.call_args.kwargs["system"],
                              investigations._INVESTIGATION_SYSTEM_PROMPT)
-            with open(archive_path, encoding="utf-8") as source:
-                archived = json.load(source)
+            archived = _archived(archive_path)
             self.assertEqual([item["id"] for item in archived], [report["id"]])
             self.assertEqual(archived[0]["incident_key"], report["incident_key"])
 
     def test_llm_failure_returns_none_without_archiving(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive_path = os.path.join(tmp, "archive.json")
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", archive_path), \
+            with _store(archive_path), \
                     patch.object(investigations, "_complete", AsyncMock(return_value=None)):
                 report = asyncio.run(investigations.investigate_story(
                     article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
                     llm_url="http://model", llm_model="local",
                 ))
             self.assertIsNone(report)
-            self.assertFalse(os.path.exists(archive_path))
+            self.assertEqual(_archived(archive_path), [])
 
     def test_missing_headline_or_model_returns_none_without_call(self):
         with patch.object(investigations, "_complete", AsyncMock()) as complete:
@@ -317,7 +341,7 @@ class IncidentIdentityTests(unittest.TestCase):
             archive_path = os.path.join(tmp, "archive.json")
             with open(archive_path, "w", encoding="utf-8") as destination:
                 json.dump([known], destination)
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", archive_path), \
+            with _store(archive_path), \
                     patch.object(investigations, "_complete", AsyncMock()) as complete:
                 reports = asyncio.run(investigations.investigate_edition(
                     articles=[article], docker_issues=[], loki_issues=[self.ISSUE],
@@ -350,7 +374,7 @@ class IncidentIdentityTests(unittest.TestCase):
             archive_path = os.path.join(tmp, "archive.json")
             with open(archive_path, "w", encoding="utf-8") as destination:
                 json.dump([stale], destination)
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", archive_path), \
+            with _store(archive_path), \
                     patch.object(investigations, "_complete",
                                  AsyncMock(side_effect=[triage, analysis])) as complete:
                 reports = asyncio.run(investigations.investigate_edition(
@@ -428,7 +452,7 @@ class PersistInvestigationTests(unittest.TestCase):
     def test_fresh_path_returns_all_and_persists_both(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "archive.json")
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+            with _store(path):
                 new = investigations.persist_investigations([self.A, self.B])
             self.assertEqual([r["id"] for r in new], ["a", "b"])
             self.assertEqual([r["id"] for r in self._load(path)], ["a", "b"])
@@ -436,7 +460,7 @@ class PersistInvestigationTests(unittest.TestCase):
     def test_repeat_call_is_idempotent_and_dedups(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "archive.json")
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+            with _store(path):
                 investigations.persist_investigations([self.A, self.B])
                 new = investigations.persist_investigations([self.A, self.C])
             self.assertEqual([r["id"] for r in new], ["c"])
@@ -445,14 +469,14 @@ class PersistInvestigationTests(unittest.TestCase):
     def test_empty_input_is_a_noop(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "archive.json")
-            # No file yet; empty input must not create one.
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+            # No database yet; empty input must not create one.
+            with _store(path):
                 new = investigations.persist_investigations([])
             self.assertEqual(new, [])
-            self.assertFalse(os.path.exists(path))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "newsroom.db")))
 
             # And with an existing archive it leaves it untouched.
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+            with _store(path):
                 investigations.persist_investigations([self.A])
                 new = investigations.persist_investigations([])
             self.assertEqual(new, [])
@@ -472,7 +496,7 @@ class PersistInvestigationTests(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as out:
                 json.dump([self._aged("old", 61), self._aged("recent", 10),
                            self._aged("no-ts")], out)
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+            with _store(path):
                 new = investigations.persist_investigations([self._aged("new", 0)])
             self.assertEqual([r["id"] for r in new], ["new"])
             self.assertEqual({r["id"] for r in self._load(path)}, {"recent", "no-ts", "new"})
@@ -483,7 +507,7 @@ class PersistInvestigationTests(unittest.TestCase):
             recent = self._aged("recent", 1)
             with open(path, "w", encoding="utf-8") as out:
                 json.dump([self._aged("old", 90), recent], out)
-            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", path):
+            with _store(path):
                 new = investigations.persist_investigations([recent])
             self.assertEqual(new, [])
             self.assertEqual({r["id"] for r in self._load(path)}, {"recent"})
@@ -493,8 +517,7 @@ class PersistInvestigationTests(unittest.TestCase):
             self.assertNotIn("reader_ops", source.read())
 
     def _load(self, path):
-        with open(path, encoding="utf-8") as source:
-            return json.load(source)
+        return _archived(path)
 
 
 class GroupRelatedInvestigationTests(unittest.TestCase):

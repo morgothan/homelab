@@ -7,8 +7,8 @@ crowd the newsroom's own generation cycles.
 
 Article lookup tries the live daily and rolling documents first, then the
 requested edition's archive file, matching on the stable article fingerprint.
-Archive lookups reuse the mtime-cached grouped archive, so polling never reparses
-a multi-megabyte day file.
+Archive lookups reuse the revision-cached grouped archive, so polling never reloads
+the investigation archive.
 """
 
 import asyncio
@@ -21,10 +21,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from config import (
-    ARCHIVE_DIR, EVENT_LEDGER_FILE, ROLLING_FILE, TODAY_FILE,
+    ARCHIVE_DIR, ROLLING_FILE, TODAY_FILE,
     VLLM_MODEL, VLLM_URL,
 )
 import article_snapshots
+import newsroom_db
+from privacy import redact_data
 from investigations import (
     article_fingerprint, find_investigation_by_incident_key, find_investigation_report,
     incident_key, investigate_story, story_eligibility,
@@ -96,9 +98,7 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
 def _events_for(date: str) -> list[dict]:
     """Return the newest ledger events observed on DATE's Eastern calendar day."""
     # The ledger is newest-first, so the first MAX_EVENTS entries are the newest.
-    ledger = load_redacted(EVENT_LEDGER_FILE)
-    if not isinstance(ledger, list):
-        return []
+    ledger = redact_data(newsroom_db.events_all())
     events = []
     for event in ledger:
         if not isinstance(event, dict):

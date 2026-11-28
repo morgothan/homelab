@@ -18,10 +18,12 @@ purpose.
 - `config.py` owns environment parsing and derived paths. Import configuration
   from here rather than reading the environment throughout the application.
 - `storage.py` owns durable JSON reads and atomic writes.
+- `newsroom_db.py` owns the SQLite store for IP intel, investigations, and the
+  event ledger. It imports only `config`, `privacy` and the standard library.
 - `articles.py` is the trust boundary for untrusted LLM article output.
 - `runtime.py` owns scheduling behavior shared by long-running workers.
 - `correlations.py` owns the operational event ledger: normalization, retention,
-  and same-service correlation.
+  and same-service correlation (persisted through `newsroom_db`).
 - `search.py` owns the archived-article full-text index (SQLite FTS5).
 - `reader.py` owns reader feed projections and the archive/feed index builders.
   The daily worker and startup backfill call it; the web process reads

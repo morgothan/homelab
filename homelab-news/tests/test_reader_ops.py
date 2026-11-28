@@ -16,9 +16,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import article_snapshots
 import blotter as blotter_module
+import config
 import investigations
+import newsroom_db
 import reader_ops
-import storage
 from reader_ops import update_howto
 
 
@@ -62,13 +63,28 @@ def _cs_ban(ip="198.51.100.20", origin="crowdsec"):
     }
 
 
+_DB_ATTRIBUTES = {"NEWSROOM_DB", "IP_INTEL_FILE", "EVENT_LEDGER_FILE", "INVESTIGATIONS_ARCHIVE_FILE"}
+# Seeded fixtures carry fixed dates; a century-long window keeps them from aging out.
+_SEED_RETENTION_DAYS = 36500
+
+
 class ReaderOpsTestCase(unittest.TestCase):
+    def _seed(self, attribute, data):
+        """Write a fixture into the newsroom db store that replaced ATTRIBUTE's JSON file."""
+        if attribute == "IP_INTEL_FILE":
+            newsroom_db.ip_intel_save(data)
+        elif attribute == "EVENT_LEDGER_FILE":
+            newsroom_db.events_append(data, retention_days=_SEED_RETENTION_DAYS)
+        else:
+            newsroom_db.investigations_append(data, _SEED_RETENTION_DAYS)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = self.temp.name
         self.paths = {}
         for attribute, name in (
+            ("NEWSROOM_DB", "newsroom.db"),
             ("ROLLING_FILE", "rolling.json"),
             ("HOMELAB_INTEL_FILE", "homelab_intel.json"),
             ("UPDATES_FILE", "updates.json"),
@@ -81,9 +97,10 @@ class ReaderOpsTestCase(unittest.TestCase):
             ("INVESTIGATIONS_ARCHIVE_FILE", "investigations_archive.json"),
         ):
             path = os.path.join(self.root, name)
+            # The db and its legacy JSON sources live in config; the rest are
+            # names reader_ops imported.
             patcher = patch.object(
-                investigations.config if attribute == "INVESTIGATIONS_ARCHIVE_FILE" else reader_ops,
-                attribute, path)
+                config if attribute in _DB_ATTRIBUTES else reader_ops, attribute, path)
             patcher.start()
             self.addCleanup(patcher.stop)
             self.paths[attribute] = path
@@ -341,7 +358,7 @@ class BlotterTests(ReaderOpsTestCase):
         ]
         probes = [{"ip": "192.0.2.30", "hit_count": 6, "paths": ["/.env"],
                    "category": "credential probe"}]
-        _write_json(self.paths["IP_INTEL_FILE"], {
+        self._seed("IP_INTEL_FILE", {
             "203.0.113.10": {"country_code": "US", "org": "Acme", "abuse_score": 100,
                              "note": "token=TESTVALUE"},
             "203.0.113.11": {"country_code": "NL"},
@@ -523,7 +540,7 @@ class TrendsTests(ReaderOpsTestCase):
 
 class ServicesTests(ReaderOpsTestCase):
     def _write_events(self):
-        _write_json(self.paths["EVENT_LEDGER_FILE"], [
+        self._seed("EVENT_LEDGER_FILE", [
             {"event_id": "1", "service": "traefik", "event_type": "ban", "observed_at": "2026-11-27T10:00:00+00:00",
              "severity": "warn", "source": "fail2ban", "attributes": {}},
             {"event_id": "2", "service": "traefik", "event_type": "ban", "observed_at": "2026-11-27T12:00:00+00:00",
@@ -592,7 +609,7 @@ class ServicesTests(ReaderOpsTestCase):
              "observed_at": (base + timedelta(seconds=index)).isoformat(), "attributes": {}}
             for index in range(3200)
         ]
-        _write_json(self.paths["EVENT_LEDGER_FILE"], events)
+        self._seed("EVENT_LEDGER_FILE", events)
 
         default = self.client.get("/api/reader/service/lab-monitor").json()
         self.assertEqual(default["total"], 3200)
@@ -638,7 +655,7 @@ class InvestigationsTests(ReaderOpsTestCase):
                 "next_checks": [f"check{index}"],
                 "limitations": f"limited{index}",
             })
-        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], reports)
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", reports)
         return reports
 
     def _write_identical_reports(self, count=200):
@@ -659,7 +676,7 @@ class InvestigationsTests(ReaderOpsTestCase):
                 "next_checks": ["same check"],
                 "limitations": "same limits",
             })
-        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], reports)
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", reports)
         return reports
 
     def test_investigations_paginate_groups_with_summaries(self):
@@ -755,13 +772,13 @@ class InvestigationsTests(ReaderOpsTestCase):
     def test_grouped_archive_loads_once_for_list_group_and_detail(self):
         self._write_reports(55)
         loads = []
-        original = storage.load_json
+        original = newsroom_db.investigations_all
 
-        def counting_load(path):
-            loads.append(path)
-            return original(path)
+        def counting_load():
+            loads.append(1)
+            return original()
 
-        patcher = patch.object(storage, "load_json", counting_load)
+        patcher = patch.object(newsroom_db, "investigations_all", counting_load)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -773,20 +790,20 @@ class InvestigationsTests(ReaderOpsTestCase):
 
         self.assertEqual(len(loads), 1)
 
-    def test_grouped_archive_reloads_when_mtime_changes(self):
+    def test_grouped_archive_reloads_when_revision_changes(self):
         self._write_reports(3)
         self.assertEqual(
             self.client.get("/api/reader/investigations").json()["total"], 3)
-        self._write_reports(1)
-        path = self.paths["INVESTIGATIONS_ARCHIVE_FILE"]
-        stamp = os.stat(path).st_mtime_ns
-        os.utime(path, ns=(stamp + 1, stamp + 1))
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", [{
+            "id": "late-report", "headline": "Walrus Gazebo outage",
+            "investigated_at": "2026-11-28T10:00:00+00:00",
+        }])
 
         self.assertEqual(
-            self.client.get("/api/reader/investigations").json()["total"], 1)
+            self.client.get("/api/reader/investigations").json()["total"], 4)
 
     def test_investigation_detail_returns_full_report_redacted(self):
-        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], [{
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", [{
             "id": "report-1",
             "headline": "Detailed Delta incident",
             "investigated_at": "2026-11-27T10:00:00+00:00",
@@ -822,7 +839,7 @@ class InvestigationLookupTests(ReaderOpsTestCase):
     ]
 
     def test_find_investigation_report_by_id(self):
-        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", self.REPORTS)
         found = investigations.find_investigation_report("new-1")
         self.assertEqual(found["id"], "new-1")
         self.assertEqual(found["headline"], "Recurring Resolver Failure Again")
@@ -830,22 +847,22 @@ class InvestigationLookupTests(ReaderOpsTestCase):
         self.assertIsNone(investigations.find_investigation_report(""))
 
     def test_find_investigation_by_incident_key_prefers_newest(self):
-        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", self.REPORTS)
         found = investigations.find_investigation_by_incident_key("key-a")
         self.assertEqual(found["id"], "new-1")
         self.assertIsNone(investigations.find_investigation_by_incident_key("key-c"))
         self.assertIsNone(investigations.find_investigation_by_incident_key(""))
 
     def test_lookup_uses_the_grouped_archive_cache(self):
-        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
+        self._seed("INVESTIGATIONS_ARCHIVE_FILE", self.REPORTS)
         loads = []
-        original = storage.load_json
+        original = newsroom_db.investigations_all
 
-        def counting_load(path):
-            loads.append(path)
-            return original(path)
+        def counting_load():
+            loads.append(1)
+            return original()
 
-        patcher = patch.object(storage, "load_json", counting_load)
+        patcher = patch.object(newsroom_db, "investigations_all", counting_load)
         patcher.start()
         self.addCleanup(patcher.stop)
 

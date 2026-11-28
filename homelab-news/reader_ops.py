@@ -9,19 +9,20 @@ importing it back would be circular.
 """
 
 import asyncio
-from collections import Counter
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from config import (
-    LOCAL, EVENT_LEDGER_FILE, HOMELAB_INTEL_FILE, IP_INTEL_FILE,
+    LOCAL, HOMELAB_INTEL_FILE,
     LIBRARY_SCAN_FILE, PERIODIC_FILE, RECENT_MEDIA_FILE, REFRESH_INTERVAL, ROLLING_FILE,
     TREND_INTELLIGENCE_FILE, UPDATES_FILE,
 )
 import article_snapshots
 from investigations import grouped_archive
 import media
+import newsroom_db
+from privacy import redact_data
 from reader_common import cache_headers, clamp, load_redacted, offset as _offset_value, record_date, text
 from reader import project_edition
 from security import check_asn_blocks, schedule_enrichment, _suggest_asn_blocks
@@ -240,15 +241,13 @@ async def blotter(offset: int = 0, limit: int = 50):
     offset = _offset_value(offset)
     limit = clamp(limit, 1, CS_PAGE_MAX)
 
-    ip_cache = await asyncio.to_thread(load_redacted, IP_INTEL_FILE)
-    ip_cache = ip_cache if isinstance(ip_cache, dict) else {}
-
     cf_bans = [ban for ban in bans if ban.get("source") != "crowdsec"]
     cs_bans = [ban for ban in bans if ban.get("source") == "crowdsec"]
     cs_page = cs_bans[offset:offset + limit]
 
     intel_ips = {ban["ip"] for ban in cf_bans + cs_page if ban.get("ip")}
     intel_ips |= {probe["ip"] for probe in probes if probe.get("ip")}
+    ip_cache = redact_data(await asyncio.to_thread(newsroom_db.ip_intel_load, intel_ips))
     intel = {
         ip: (ip_cache.get(ip) if isinstance(ip_cache.get(ip), dict) else {})
         for ip in intel_ips
@@ -338,12 +337,9 @@ def trends():
 @router.get("/services")
 def services():
     """Return known services ordered by event count descending."""
-    events = load_redacted(EVENT_LEDGER_FILE)
-    events = [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []
-    counts = Counter(text(event.get("service")) for event in events if event.get("service"))
     return JSONResponse(
         {"services": [
-            {"name": name, "count": count} for name, count in counts.most_common()
+            {"name": name, "count": count} for name, count in newsroom_db.event_service_counts()
         ]},
         headers=cache_headers(300),
     )
@@ -352,21 +348,17 @@ def services():
 @router.get("/service/{name}")
 def service_timeline(name: str, offset: int = 0, limit: int = 100):
     """Return a page of one service's events, newest first, or 404 when it has none."""
-    events = load_redacted(EVENT_LEDGER_FILE)
-    events = [event for event in events if isinstance(event, dict)] if isinstance(events, list) else []
-    matches = [event for event in events if text(event.get("service")) == name]
-    if not matches:
-        raise HTTPException(status_code=404, detail="service not found")
-    matches.sort(key=lambda event: text(event.get("observed_at")), reverse=True)
     offset = _offset_value(offset)
     limit = clamp(limit, 1, SERVICE_LIMIT_MAX)
-    page = matches[offset:offset + limit]
+    total, page = newsroom_db.events_for_service(name, offset, limit)
+    if not total:
+        raise HTTPException(status_code=404, detail="service not found")
     return JSONResponse(
         {
             "name": name,
-            "total": len(matches),
-            "events": [_event_view(event) for event in page],
-            "has_more": offset + limit < len(matches),
+            "total": total,
+            "events": [_event_view(event) for event in redact_data(page)],
+            "has_more": offset + limit < total,
         },
         headers=cache_headers(300),
     )

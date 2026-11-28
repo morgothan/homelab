@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import newsroom_db
 from storage import load_json, save_json
 
 
@@ -179,33 +180,14 @@ def record_container_transitions(hosts: dict, state_path: str,
     return events
 
 
-def append_events(path: str, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Merge EVENTS into the retained ledger under an inter-process file lock."""
-    if not events:
-        return load_json(path) or []
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    lock_path = f"{path}.lock"
-    with open(lock_path, "a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        existing = load_json(path) or []
-        by_id = {event.get("event_id"): event for event in existing if isinstance(event, dict)}
-        for event in events:
-            by_id[event["event_id"]] = event
-        cutoff = datetime.now(timezone.utc) - timedelta(days=_RETENTION_DAYS)
-        retained = []
-        for event in by_id.values():
-            try:
-                if datetime.fromisoformat(event["observed_at"]) >= cutoff:
-                    retained.append(event)
-            except (KeyError, TypeError, ValueError):
-                continue
-        retained.sort(key=lambda event: event["observed_at"], reverse=True)
-        retained = retained[:_MAX_EVENTS]
-        save_json(path, retained)
-        fcntl.flock(lock, fcntl.LOCK_UN)
-    return retained
+def append_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge EVENTS into the retained ledger and return it newest first.
+
+    Upserts by ``event_id``, drops events older than the retention window (or with an
+    unparseable ``observed_at``) and keeps the newest ``_MAX_EVENTS``. Empty input
+    returns the ledger unchanged.
+    """
+    return newsroom_db.events_append(events, retention_days=_RETENTION_DAYS, max_events=_MAX_EVENTS)
 
 
 def _sorted_parsed_events(events: list[dict[str, Any]]) -> list[tuple[datetime, dict[str, Any]]]:
