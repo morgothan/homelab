@@ -263,15 +263,19 @@ async def _complete(*, url: str, model: str, timeout: int, system: str,
     return _json_object(content)
 
 
-def story_eligibility(article: dict, issues: list[dict]) -> str | None:
+def story_eligibility(article: dict, issues: list[dict],
+                      events: list[dict] | None = None) -> str | None:
     """Return a human reason when ARTICLE is not worth investigating, else None.
 
-    A story needs raw incident evidence to investigate, a headline to identify it,
-    and must not be a routine operational marker (updates, scanner blocks, media
-    additions), which no amount of evidence would make useful to analyze.
+    A story needs incident evidence — raw issues or ledger events — to investigate, a
+    headline to identify it, and must not be a routine operational marker (updates,
+    scanner blocks, media additions), which no amount of evidence would make useful
+    to analyze. Archived days often carry no issue rows but thousands of ledger
+    events, so ``events`` counts as evidence too; ``select_candidates`` passes issues
+    only, keeping automatic edition behavior unchanged.
     """
-    if not issues:
-        return "No raw incident evidence accompanies this story."
+    if not issues and not events:
+        return "No incident evidence accompanies this story."
     headline = _clean(article.get("headline"), 200)
     if not headline:
         return "Story has no headline to investigate."
