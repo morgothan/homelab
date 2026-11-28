@@ -163,6 +163,17 @@ class CurrentTests(ReaderOpsTestCase):
         self.assertNotIn("docker_issues", response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def test_current_edition_is_marked_live(self):
+        _write_json(self.paths["ROLLING_FILE"], {
+            "built_at": "2026-11-27T12:00:00+00:00",
+            "generation_status": "ok",
+            "newspaper": [{"headline": "Rolling Lead", "blurb": "", "section": "Weather"}],
+        })
+
+        body = self.client.get("/api/reader/current").json()
+
+        self.assertIs(body["edition"]["live"], True)
+
     def test_current_uses_eastern_date_for_evening_build(self):
         # 00:07 UTC on Nov 28 is still the evening of Nov 27 in Eastern time.
         _write_json(self.paths["ROLLING_FILE"], {

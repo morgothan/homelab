@@ -173,6 +173,7 @@ def current_edition():
         if isinstance(newspaper, list) and newspaper:
             edition = project_edition(record)
             edition["date"] = _record_date(record)
+            edition["live"] = True
     return JSONResponse(
         {"edition": edition, "built_at": built_at, "refresh_interval": REFRESH_INTERVAL},
         headers=_cache_headers(None),

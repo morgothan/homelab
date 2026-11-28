@@ -9,7 +9,7 @@ export default function EditionBlock(props: { edition: Edition; linkArticles?: b
   const storyCount = () =>
     (props.edition.lead ? 1 : 0) +
     props.edition.sections.reduce((total, section) => total + section.articles.length, 0);
-  const stale = () => props.edition.generation_status !== "ok";
+  const stale = () => props.edition.live === true && props.edition.generation_status !== "ok";
 
   return (
     <article class="edition" aria-labelledby={`edition-${props.edition.date}`}>

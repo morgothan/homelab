@@ -128,6 +128,7 @@ def _live_edition() -> dict | None:
         return None
     edition = project_edition(record)
     edition["date"] = _record_date(record)
+    edition["live"] = True
     return edition
 
 

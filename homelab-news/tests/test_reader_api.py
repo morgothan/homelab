@@ -127,6 +127,20 @@ class MetaTests(ReaderApiTestCase):
 
 
 class FeedTests(ReaderApiTestCase):
+    def test_live_edition_is_marked_live_and_archived_editions_are_not(self):
+        self._write_feed([
+            _edition("2026-11-27", ["Archive Twenty Seven"]),
+            _edition("2026-11-26", ["Archive Twenty Six"]),
+        ])
+        _write_json(self.today_path, _today("2026-11-28", "Live Edition"))
+
+        editions = self.client.get("/api/reader/feed").json()["editions"]
+
+        self.assertEqual(editions[0]["date"], "2026-11-28")
+        self.assertIs(editions[0]["live"], True)
+        for edition in editions[1:]:
+            self.assertNotIn("live", edition)
+
     def test_first_page_prepends_live_edition(self):
         self._write_feed([
             _edition("2026-11-27", ["Archive Twenty Seven"]),
@@ -328,6 +342,13 @@ class ArchiveTests(ReaderApiTestCase):
         })
         self.assertEqual(payload["lead"]["headline"], "Lead Story")
         self.assertNotIn("bans", payload)
+
+    def test_archived_day_is_not_marked_live(self):
+        self._write_feed([_edition("2026-11-20", ["Lead Story", "Second Story"])])
+
+        payload = self.client.get("/api/reader/archive/2026-11-20").json()
+
+        self.assertNotIn("live", payload)
 
     def test_live_edition_archive_link_resolves_before_daily_archive(self):
         # The live edition is not in the feed until the daily archive job runs,

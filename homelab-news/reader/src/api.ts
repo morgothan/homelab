@@ -13,6 +13,8 @@ export interface Article {
   section: string;
   source?: string;
   media_additions?: string[];
+  /** Matching investigation report id; links to the investigation desk instead of the archive. */
+  investigation_id?: string;
 }
 
 export interface Section {

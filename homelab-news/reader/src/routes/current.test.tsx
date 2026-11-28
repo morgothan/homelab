@@ -55,6 +55,7 @@ const CURRENT: CurrentResponse = {
     date: "2026-11-27",
     built_at: "2026-11-27T12:00:00+00:00",
     generation_status: "ok",
+    live: true,
     lead: { headline: "Rolling Lead", blurb: "Rolling blurb", section: "Weather" },
     sections: [
       {

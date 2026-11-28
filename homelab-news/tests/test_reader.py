@@ -158,6 +158,135 @@ class ProjectEditionTests(unittest.TestCase):
         self.assertEqual(edition["generation_status"], "stale")
 
 
+def _report(report_id, headline, finding=""):
+    return {"id": report_id, "headline": headline, "finding": finding, "evidence": []}
+
+
+class InvestigationLinkTests(unittest.TestCase):
+    def test_matching_investigation_links_lead_and_section_articles(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [
+                _article("Lead Story", "Weather"),
+                _article("UniFi Controller Poll Failures Return", "Public Safety",
+                         blurb="The controller poll failures keep coming back overnight."),
+                _article("Weather Stays Mild", "Weather"),
+            ],
+            "investigations": [
+                _report("rep0001", "UniFi Controller Poll Failures Return",
+                        "The controller poll failures keep coming back overnight."),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertNotIn("investigation_id", edition["lead"])
+        self.assertEqual(_articles_in(edition, "Public Safety")[0]["investigation_id"], "rep0001")
+        self.assertNotIn("investigation_id", _articles_in(edition, "Weather")[0])
+
+    def test_score_below_threshold_does_not_link(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [
+                _article("Alpha Beta Gamma Delta", "Public Safety",
+                         blurb="epsilon zeta eta theta iota kappa lambda omicron rho sigma tau "
+                               "upsilon phi chi psi omega"),
+            ],
+            "investigations": [
+                _report("rep0002", "Alpha Beta Gamma Delta",
+                        "apple banana cherry date elderberry fig grape honeydew kiwi lemon mango "
+                        "nectarine orange papaya quince raspberry strawberry"),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertNotIn("investigation_id", edition["lead"])
+
+    def test_fewer_than_minimum_shared_tokens_does_not_link(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [_article("Alpha Beta", "Public Safety")],
+            "investigations": [_report("rep0003", "Alpha Beta Gamma")],
+        }
+        edition = reader.project_edition(record)
+        self.assertNotIn("investigation_id", edition["lead"])
+
+    def test_media_additions_never_link(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [
+                _article("UniFi Controller Poll Failures Return", "Arts & Entertainment",
+                         source=SEERR, media_additions=["Movie One (2026)"]),
+            ],
+            "investigations": [
+                _report("rep0004", "UniFi Controller Poll Failures Return",
+                        "The controller poll failures keep coming back overnight."),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertIsNone(edition["lead"])
+        self.assertNotIn("investigation_id", _articles_in(edition, "Arts & Entertainment")[0])
+
+    def test_related_but_distinct_incident_does_not_link(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [
+                _article("GeoBlock API Timeouts Hit Traefik", "Public Safety",
+                         blurb="The geoblock middleware logged lookups that could not complete, "
+                               "pointing at a slow or unreachable geolocation provider."),
+            ],
+            "investigations": [
+                _report("rep0005", "Authelia Timeouts",
+                        "Authelia logged request-timeout errors and Traefik logged a single forward-auth "
+                        "call failing with context canceled. The Grafana gzip write failure and "
+                        "request-completion errors in the same window are plausibly co-incident client "
+                        "artifacts rather than evidence of a sustained auth outage."),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertNotIn("investigation_id", edition["lead"])
+
+    def test_multiple_articles_may_link_to_the_same_report(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [
+                _article("UniFi Controller Poll Failures Return", "Public Safety",
+                         blurb="The controller poll failures keep coming back overnight."),
+                _article("UniFi Controller Poll Failures Return Again", "City Hall",
+                         blurb="The controller poll failures keep coming back overnight."),
+            ],
+            "investigations": [
+                _report("rep0007", "UniFi Controller Poll Failures Return",
+                        "The controller poll failures keep coming back overnight."),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertEqual(edition["lead"]["investigation_id"], "rep0007")
+        self.assertEqual(edition["sections"][0]["articles"][0]["investigation_id"], "rep0007")
+
+    def test_ambiguous_near_tie_does_not_link(self):
+        article = _article("UniFi Controller Poll Failures Return", "Public Safety",
+                           blurb="The controller poll failures keep coming back overnight.")
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [article],
+            "investigations": [
+                _report("rep0011", "UniFi Controller Poll Failures Return",
+                        "The controller poll failures keep coming back overnight."),
+                _report("rep0012", "UniFi Controller Poll Failures Return",
+                        "The controller poll failures keep coming back overnight."),
+            ],
+        }
+        edition = reader.project_edition(record)
+        self.assertNotIn("investigation_id", edition["lead"])
+
+    def test_empty_tokens_never_link(self):
+        record = {
+            "date": "2026-11-25",
+            "newspaper": [_article("", "Public Safety")],
+            "investigations": [_report("rep0008", "", "")],
+        }
+        edition = reader.project_edition(record)
+        self.assertNotIn("investigation_id", edition["lead"])
+
+
 class RebuildTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

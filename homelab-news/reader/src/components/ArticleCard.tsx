@@ -17,7 +17,13 @@ export interface ArticleCardProps {
 
 /** One story block: section kicker, linked headline, deck or library additions. */
 export default function ArticleCard(props: ArticleCardProps) {
-  const href = () => navHref(`/archive/${props.date}`);
+  /** Investigation links outrank the archive day and survive disabled archive links. */
+  const href = (): string | null => {
+    if (props.article.investigation_id) {
+      return navHref(`/investigations/${encodeURIComponent(props.article.investigation_id)}`);
+    }
+    return props.linkArticles === false ? null : navHref(`/archive/${props.date}`);
+  };
   const additions = () =>
     props.article.source === "seerr-library-additions" &&
     Array.isArray(props.article.media_additions) &&
@@ -26,10 +32,10 @@ export default function ArticleCard(props: ArticleCardProps) {
       : [];
   const headline = () => (
     <Show
-      when={props.linkArticles !== false}
+      when={href()}
       fallback={<span class="article-headline">{props.article.headline}</span>}
     >
-      <a class="article-headline" href={href()}>
+      <a class="article-headline" href={href()!}>
         {props.article.headline}
       </a>
     </Show>

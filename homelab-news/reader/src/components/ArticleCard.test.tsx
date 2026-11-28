@@ -61,6 +61,33 @@ describe("ArticleCard", () => {
     expect(container.querySelector("a.article-headline")).toBeNull();
   });
 
+  it("links to the matching investigation instead of the archive day", () => {
+    const container = mount({ ...ARTICLE, investigation_id: "66a0e71a6e38c27403fb" }, "2026-11-25");
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(
+      navHref("/investigations/66a0e71a6e38c27403fb"),
+    );
+  });
+
+  it("still links the investigation when archive links are disabled", () => {
+    const container = mount(
+      { ...ARTICLE, investigation_id: "abc123" },
+      "2026-11-25",
+      undefined,
+      undefined,
+      false,
+    );
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe(navHref("/investigations/abc123"));
+  });
+
+  it("encodes investigation ids in the href", () => {
+    const container = mount({ ...ARTICLE, investigation_id: "a b/c?" }, "2026-11-25");
+    const link = container.querySelector(".article-headline") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(navHref("/investigations/a%20b%2Fc%3F"));
+  });
+
   it("renders library additions as a list instead of the blurb", () => {
     const container = mount({
       headline: "New arrivals",

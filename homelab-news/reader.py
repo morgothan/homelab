@@ -9,6 +9,7 @@ import os
 from datetime import datetime, timezone
 
 from articles import SECTION_ORDER
+from investigations import significant_tokens
 from storage import load_json, save_json
 
 log = logging.getLogger(__name__)
@@ -16,6 +17,11 @@ log = logging.getLogger(__name__)
 MEDIA_SOURCE = "seerr-library-additions"
 FALLBACK_SECTION = "City Hall"
 INVESTIGATION_FIELDS = ("id", "headline", "investigated_at", "confidence", "status")
+
+INVESTIGATION_MATCH_THRESHOLD = 0.35
+INVESTIGATION_MIN_SHARED = 3
+# A match must beat the runner-up report by this much; near-ties stay unlinked.
+INVESTIGATION_MATCH_MARGIN = 0.10
 
 
 def _normalized_section(value: object) -> str:
@@ -46,6 +52,64 @@ def _summarize_investigations(investigations: object) -> list[dict]:
     return summaries
 
 
+def _match_investigation_id(article: dict, reports: list[dict]) -> str | None:
+    """Return the id of the report that best matches ARTICLE, or None.
+
+    Tokens come from the article's headline and blurb and from a report's
+    headline and finding. The score is the overlap coefficient over the smaller
+    token set, so a short headline that is fully contained in a long report still
+    scores high. A link needs the score threshold, the minimum shared-token count,
+    and a unique winner: the best report must clearly beat the runner-up.
+    """
+    if article.get("source") == MEDIA_SOURCE:
+        return None
+    # significant_tokens reads ``finding``, not ``blurb``; route the deck through it.
+    article_tokens = significant_tokens({
+        "headline": article.get("headline") or "",
+        "finding": article.get("blurb") or "",
+    })
+    if not article_tokens:
+        return None
+    scores = []
+    for report in reports:
+        report_id = str(report.get("id") or "")
+        if not report_id:
+            continue
+        report_tokens = significant_tokens({
+            "headline": report.get("headline") or "",
+            "finding": report.get("finding") or "",
+        })
+        if not report_tokens:
+            continue
+        shared = article_tokens & report_tokens
+        # Prefer the higher score; on a tie prefer the report sharing more tokens.
+        scores.append((len(shared) / min(len(article_tokens), len(report_tokens)), len(shared), report_id))
+    if not scores:
+        return None
+    scores.sort(reverse=True)
+    best_score, best_shared, best_id = scores[0]
+    runner_up = scores[1][0] if len(scores) > 1 else 0.0
+    if best_score < INVESTIGATION_MATCH_THRESHOLD:
+        return None
+    if best_shared < INVESTIGATION_MIN_SHARED:
+        return None
+    if best_score - runner_up < INVESTIGATION_MATCH_MARGIN:
+        return None
+    return best_id
+
+
+def _attach_investigation_ids(articles: list[dict], reports: list[dict]) -> None:
+    """Add ``investigation_id`` to each projected article with a matching report."""
+    if not reports:
+        return
+    for article in articles:
+        if article is None:
+            continue
+        investigation_id = _match_investigation_id(article, reports)
+        if investigation_id:
+            article["investigation_id"] = investigation_id
+
+
 def project_edition(record: dict) -> dict:
     """Project one archive day into the reader feed shape.
 
@@ -67,6 +131,9 @@ def project_edition(record: dict) -> dict:
         grouped = [article for article in remaining if article["section"] == name]
         if grouped:
             sections.append({"name": name, "articles": grouped})
+    reports = [report for report in (record.get("investigations") or []) if isinstance(report, dict)]
+    projected = ([lead] if lead else []) + [article for section in sections for article in section["articles"]]
+    _attach_investigation_ids(projected, reports)
     return {
         "date": str(record.get("date") or ""),
         "built_at": record.get("built_at"),

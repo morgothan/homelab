@@ -100,16 +100,21 @@ describe("EditionBlock", () => {
     expect(items.map((li) => li.textContent)).toEqual(["Movie One (2026)", "Series Two"]);
   });
 
-  it("shows a stale badge when generation status is not ok", () => {
-    const container = mount({ ...EDITION, generation_status: "empty" });
+  it("shows a stale badge on a live edition whose generation status is not ok", () => {
+    const container = mount({ ...EDITION, live: true, generation_status: "updating" });
     const stale = container.querySelector(".edition-stale");
     expect(stale).not.toBeNull();
     expect(stale!.textContent).toMatch(/stale/i);
-    expect(stale!.textContent).toContain("empty");
+    expect(stale!.textContent).toContain("updating");
   });
 
-  it("shows no stale badge on a healthy edition", () => {
-    const container = mount(EDITION);
+  it("shows no stale badge on a live healthy edition", () => {
+    const container = mount({ ...EDITION, live: true });
+    expect(container.querySelector(".edition-stale")).toBeNull();
+  });
+
+  it("shows no stale badge on an archived edition regardless of generation status", () => {
+    const container = mount({ ...EDITION, generation_status: "updating" });
     expect(container.querySelector(".edition-stale")).toBeNull();
   });
 
