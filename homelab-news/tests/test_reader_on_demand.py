@@ -291,6 +291,51 @@ class StartTests(OnDemandTestCase):
 
         self.assertEqual(response.status_code, 202)
 
+    def test_archive_day_events_make_an_issue_free_story_eligible(self):
+        self._write_archive(issues=[])
+        _write_json(self.events_path, [
+            {"event_id": "a", "observed_at": f"{DATE}T12:00:00+00:00"},
+        ])
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                response = self._start(client)
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(self._poll(client).json()["status"], "complete")
+                investigate.assert_awaited_once()
+        events = investigate.await_args.kwargs["events"]
+        self.assertEqual([event["event_id"] for event in events], ["a"])
+
+    def test_archive_day_without_issues_or_events_is_ineligible(self):
+        self._write_archive(issues=[])
+        with patch.object(reader_on_demand, "investigate_story", AsyncMock()) as investigate:
+            client = TestClient(_app())
+            response = self._start(client)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ineligible")
+        self.assertIn("No incident evidence", response.json()["reason"])
+        investigate.assert_not_called()
+        self.assertEqual(self.jobs, {})
+
+    def test_routine_marker_stays_ineligible_even_with_events(self):
+        article = {"headline": "Tdarr Update Available",
+                   "blurb": "Version 3 is pending.",
+                   "section": "City Hall"}
+        self._write_archive(article=article, issues=[])
+        _write_json(self.events_path, [
+            {"event_id": "a", "observed_at": f"{DATE}T12:00:00+00:00"},
+        ])
+        with patch.object(reader_on_demand, "investigate_story", AsyncMock()) as investigate:
+            client = TestClient(_app())
+            response = self._start(client, _article_id(article))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "ineligible")
+        self.assertIn("Routine operational", response.json()["reason"])
+        investigate.assert_not_called()
+        self.assertEqual(self.jobs, {})
+
     def test_malformed_ids_and_dates_are_400(self):
         self._write_live()
         client = TestClient(_app())

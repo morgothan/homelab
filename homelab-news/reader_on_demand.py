@@ -267,7 +267,10 @@ async def start_investigation(request: Request):
 
     story = _story(article)
     issues = _record_issues(record)
-    reason = story_eligibility(article, issues)
+    # Archived days often carry no issue rows but thousands of ledger events;
+    # read events first so eligibility and the investigation agree on evidence.
+    events = await asyncio.to_thread(_events_for, date)
+    reason = story_eligibility(article, issues, events)
     if reason:
         return JSONResponse({"status": "ineligible", "story": story, "reason": reason})
 
@@ -277,9 +280,8 @@ async def start_investigation(request: Request):
         return JSONResponse({"status": "complete", "story": story, "report": cached})
 
     key = f"{date}:{article_id}"
-    # Compute events before the registry checks: the checks below through
-    # registration run without an await, so concurrent starts cannot both pass.
-    events = await asyncio.to_thread(_events_for, date)
+    # The registry checks below through registration run without an await, so
+    # concurrent starts cannot both pass the cap.
     job = _jobs.get(key)
     if job is not None and job.get("status") != "error":
         return JSONResponse(_job_payload(job, True), status_code=_job_status_code(job))
