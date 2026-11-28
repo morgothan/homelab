@@ -1,7 +1,7 @@
 """LLM primitives and inference calls.
 
 Owns the low-level safeguards shared by every LLM prompt (token limiting,
-message compression, prompt-injection sanitisation) plus the three inference
+prompt-injection sanitisation) plus the three inference
 features that produce prose: per-log ``llm_analysis``, per-image changelog
 summaries, and the Wire Reports ``generate_homelab_intel``. The newspaper
 edition generator stays in ``lib`` because it orchestrates many collectors.
@@ -19,7 +19,7 @@ from typing import Optional
 
 import httpx
 import tiktoken
-from privacy import redact_data, redact_text
+from privacy import redact_data, sanitize_for_llm
 from storage import load_json
 
 from config import (
@@ -105,37 +105,8 @@ def _redact_messages(messages: list[dict]) -> list[dict]:
     return redact_data(messages)
 
 
-# Patterns that indicate a prompt injection attempt in untrusted text.
-# Applied before embedding external data (log messages, probe paths, changelog
-# summaries) into LLM prompts. Matches are replaced with [FILTERED] to preserve
-# context length without amplifying the payload.
-_INJECTION_PATTERNS = re.compile(
-    r'ignore\s+(?:all\s+)?(?:previous|above|prior)\s+instructions?'
-    r'|disregard\s+(?:the\s+)?(?:above|previous|prior|all)'
-    r'|forget\s+(?:your\s+)?instructions?'
-    r'|new\s+(?:task|instructions?|objective)'
-    r'|override\s+(?:all\s+)?(?:instructions?|rules?|directives?)'
-    r'|you\s+are\s+now\s+(?:a\s+)?(?:an?\s+)?(?:\w+\s+)*(?:assistant|bot|model|AI)'
-    r'|\[INST\]|\[/INST\]|<\|im_start\|>|<\|im_end\|>|</?s>'
-    r'|\]\s*output\s*\[|output\s+json\s*:|output\s+only\s+json'
-    r'|\[\{"headline"|\[\s*\{\s*"headline"'
-    # Gemma and generic role-turn delimiters (prompt injection via turn-switching)
-    r'|<start_of_turn>|<end_of_turn>'
-    r'|<\|user\|>|<\|assistant\|>|<\|system\|>'
-    '\n\nHuman:|\n\nAssistant:',   # non-raw so \n matches actual newlines
-    re.I,
-)
-
-
-def _sanitize_for_llm(text: str, max_len: int = 200) -> str:
-    """Sanitize untrusted text before embedding it in an LLM prompt.
-
-    Replaces injection trigger phrases with [FILTERED] and truncates.
-    Used for log messages, HTTP paths, and LLM-generated text that feeds
-    into a second LLM call (e.g. changelog summaries → newspaper prompt).
-    """
-    sanitized = _INJECTION_PATTERNS.sub("[FILTERED]", redact_text(text))
-    return sanitized[:max_len]
+# Prompt-injection filtering lives in privacy.sanitize_for_llm; alias kept for importers.
+_sanitize_for_llm = sanitize_for_llm
 
 
 # SIP desk/DECT phones (Grandstream, Yealink) prefix every syslog line with

@@ -84,4 +84,6 @@ def text(value) -> str:
 
 def clean(value, limit: int) -> str:
     """Return bounded single-line reader-facing text."""
+    if value is False or (not value and not isinstance(value, (int, float))):
+        return ""
     return " ".join(text(value).split())[:limit]

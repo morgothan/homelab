@@ -16,6 +16,26 @@ _KNOWN_SECRETS = tuple(sorted({
     and value.lower() not in {"password", "changeme", "redacted"}
 }, key=len, reverse=True))
 
+# Patterns that indicate a prompt injection attempt in untrusted text; matches are
+# replaced with [FILTERED] to preserve context length without amplifying the payload.
+_INJECTION_PATTERNS = re.compile(
+    r'ignore\s+(?:all\s+)?(?:previous|above|prior)\s+instructions?'
+    r'|disregard\s+(?:the\s+)?(?:above|previous|prior|all)'
+    r'|forget\s+(?:your\s+)?instructions?'
+    r'|new\s+(?:task|instructions?|objective)'
+    r'|override\s+(?:all\s+)?(?:instructions?|rules?|directives?)'
+    r'|you\s+are\s+now\s+(?:a\s+)?(?:an?\s+)?(?:\w+\s+)*(?:assistant|bot|model|AI)'
+    r'|system\s+prompt|developer\s+message'
+    r'|\[INST\]|\[/INST\]|<\|im_start\|>|<\|im_end\|>|</?s>'
+    r'|\]\s*output\s*\[|output\s+json\s*:|output\s+only\s+json'
+    r'|\[\{"headline"|\[\s*\{\s*"headline"'
+    # Gemma and generic role-turn delimiters (prompt injection via turn-switching)
+    r'|<start_of_turn>|<end_of_turn>'
+    r'|<\|user\|>|<\|assistant\|>|<\|system\|>'
+    '\n\nHuman:|\n\nAssistant:',   # non-raw so \n matches actual newlines
+    re.I,
+)
+
 
 def redact_text(text: str) -> str:
     """Preserve diagnostic context while removing common secret representations."""
@@ -41,3 +61,8 @@ def redact_data(value):
             for key, item in value.items()
         }
     return value
+
+
+def sanitize_for_llm(text: str, max_len: int = 200) -> str:
+    """Redact credentials, filter injection phrases, then truncate untrusted prompt text."""
+    return _INJECTION_PATTERNS.sub("[FILTERED]", redact_text(text))[:max_len]

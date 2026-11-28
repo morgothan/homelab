@@ -28,6 +28,12 @@ class ReaderCommonTests(unittest.TestCase):
         self.assertEqual(rc.clamp(999, 1, 50), 50)
         self.assertEqual(rc.offset(-5), 0)
 
+    def test_clean_empty_non_strings(self):
+        self.assertEqual(rc.clean(False, 10), "")
+        self.assertEqual(rc.clean([], 10), "")
+        self.assertEqual(rc.clean(0, 10), "0")
+        self.assertEqual(rc.clean(None, 10), "")
+
     def test_cache_headers(self):
         self.assertEqual(rc.cache_headers(None), {"Cache-Control": "no-store"})
         self.assertEqual(rc.cache_headers(300), {"Cache-Control": "max-age=300"})

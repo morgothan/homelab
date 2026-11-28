@@ -12,7 +12,7 @@ from typing import Any
 
 import config
 from storage import load_json, save_json
-from privacy import redact_data
+from privacy import redact_data, sanitize_for_llm
 from reader_common import clean, load_redacted, text
 
 log = logging.getLogger(__name__)
@@ -23,14 +23,6 @@ CACHE_HOURS = 24
 _ROUTINE_MARKERS = (
     "new library additions", "update available", "update pending", "all systems current",
     "scanner", "sweeper", "waf blocks", "ban after", "earns week-long",
-)
-_SENSITIVE_VALUE = re.compile(
-    r"(?i)\b(authorization|bearer|password|passwd|secret|token|api[_-]?key)\b"
-    r"(\s*[:=]\s*|\s+)([^\s,;]+)"
-)
-_PROMPT_INJECTION = re.compile(
-    r"(?i)(ignore (?:all |any )?(?:previous|prior|above) instructions|"
-    r"system prompt|developer message|you are now|act as)"
 )
 # Volatile parts of a log line: same recurring condition, different cycle.
 _INCIDENT_TIMESTAMP = re.compile(
@@ -254,9 +246,7 @@ def find_investigation_by_incident_key(key: str) -> dict | None:
 
 def _evidence_text(value: object, limit: int) -> str:
     """Bound log-derived text and redact common credentials and injected directives."""
-    text = clean(value, limit)
-    text = _SENSITIVE_VALUE.sub(lambda match: f"{match.group(1)}=[REDACTED]", text)
-    return _PROMPT_INJECTION.sub("[UNTRUSTED DIRECTIVE REMOVED]", text)
+    return sanitize_for_llm(clean(value, limit), max_len=limit)
 
 
 def article_fingerprint(article: dict[str, Any]) -> str:
