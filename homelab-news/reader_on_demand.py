@@ -25,9 +25,11 @@ from config import (
     VLLM_MODEL, VLLM_URL,
 )
 import article_snapshots
-from investigations import article_fingerprint, incident_key, investigate_story, story_eligibility
+from investigations import (
+    article_fingerprint, find_investigation_by_incident_key, find_investigation_report,
+    incident_key, investigate_story, story_eligibility,
+)
 from reader_common import ET, clean, load_redacted, text, valid_date
-from investigations import find_investigation_by_incident_key, find_investigation_report
 
 log = logging.getLogger(__name__)
 
@@ -189,6 +191,8 @@ async def _run_job(key: str) -> None:
         job["report"] = report
         job["status"] = "complete" if report else "error"
         job["reason"] = None if report else FAILED_REASON
+        for field in ("article", "issues", "events", "correlations", "task"):
+            job.pop(field, None)
 
 
 def _schedule(key: str, article: dict, record: dict,
@@ -216,8 +220,14 @@ def _invalid(reason: str) -> JSONResponse:
     return JSONResponse({"status": "error", "reason": reason}, status_code=400)
 
 
-async def _request_payload(request: Request) -> dict | None:
-    """Read a JSON object body, returning None for malformed input."""
+_NOT_JSON = object()
+
+
+async def _request_payload(request: Request) -> dict | None | object:
+    """Read a JSON object body: None if malformed, _NOT_JSON if the type is wrong."""
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if media_type != "application/json":
+        return _NOT_JSON
     try:
         payload = await request.json()
     except (ValueError, UnicodeDecodeError):
@@ -229,6 +239,9 @@ async def _request_payload(request: Request) -> dict | None:
 async def start_investigation(request: Request):
     """Start (or join) a bounded investigation for one edition article."""
     payload = await _request_payload(request)
+    if payload is _NOT_JSON:
+        return JSONResponse({"status": "error", "reason": "Expected application/json."},
+                            status_code=415)
     if payload is None:
         return _invalid("Expected a JSON object body.")
     article_id = payload.get("article_id")

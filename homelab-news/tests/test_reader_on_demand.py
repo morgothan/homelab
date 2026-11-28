@@ -345,14 +345,11 @@ class StartTests(OnDemandTestCase):
                 self.assertEqual(response.status_code, 202)
                 self.assertEqual(response.json()["story"], snapshot)
                 self.assertIn(response.json()["status"], ("queued", "running"))
-                job = self.jobs[f"{DATE}:{article_id}"]
-                self.assertEqual(job["issues"], [])
-                self.assertEqual(job["correlations"], [])
-                self.assertEqual(job["article"], snapshot)
                 self.assertEqual(self._poll(client, article_id=article_id).json()["status"],
                                  "complete")
 
         self.assertEqual(investigate.await_args.kwargs["issues"], [])
+        self.assertEqual(investigate.await_args.kwargs["correlations"], [])
         self.assertEqual(investigate.await_args.kwargs["article"], snapshot)
 
     def test_snapshot_for_another_date_is_stale(self):
@@ -442,6 +439,45 @@ class StartTests(OnDemandTestCase):
                                headers={"content-type": "application/json"})
 
         self.assertEqual(response.status_code, 400)
+
+    def test_start_rejects_text_plain(self):
+        self._write_live()
+        client = TestClient(_app())
+
+        response = client.post(
+            "/api/reader/investigations/start",
+            content=json.dumps({"article_id": _article_id(), "date": DATE}),
+            headers={"content-type": "text/plain"})
+
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(response.json(),
+                         {"status": "error", "reason": "Expected application/json."})
+        self.assertEqual(self.jobs, {})
+
+    def test_start_accepts_json_with_charset(self):
+        self._write_live()
+        client = TestClient(_app())
+
+        response = client.post(
+            "/api/reader/investigations/start",
+            content=json.dumps({"article_id": "f" * 20, "date": DATE}),
+            headers={"content-type": "Application/JSON; charset=utf-8"})
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["status"], "stale")
+
+    def test_settled_job_drops_evidence(self):
+        self._write_live()
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)):
+            with TestClient(_app()) as client:
+                self._start(client)
+                self._poll(client)
+                time.sleep(0.05)
+
+                (job,) = self.jobs.values()
+                self.assertLessEqual(set(job), {"status", "story", "report", "reason"})
+                self.assertEqual(job["status"], "complete")
 
     def test_queue_cap_returns_429_busy(self):
         self._write_live()
