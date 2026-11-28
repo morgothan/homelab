@@ -10,6 +10,7 @@ worker writes a new edition.
 import logging
 import os
 import sqlite3
+import tempfile
 from typing import Any
 
 from storage import load_json
@@ -35,11 +36,9 @@ def ensure_index(db_path: str, archive_dir: str, archive_index_path: str) -> Non
 
 
 def _rebuild_index(db_path: str, archive_dir: str, index: list[dict]) -> None:
-    temp_path = f"{db_path}.tmp"
-    try:
-        os.unlink(temp_path)
-    except FileNotFoundError:
-        pass
+    descriptor, temp_path = tempfile.mkstemp(
+        dir=os.path.dirname(db_path) or ".", prefix=f".{os.path.basename(db_path)}.", suffix=".tmp")
+    os.close(descriptor)
     connection = sqlite3.connect(temp_path)
     try:
         connection.execute("CREATE VIRTUAL TABLE articles USING fts5(date, headline, blurb, section)")
@@ -54,9 +53,16 @@ def _rebuild_index(db_path: str, archive_dir: str, index: list[dict]) -> None:
                     (date, article.get("headline", ""), article.get("blurb", ""), article.get("section", "")),
                 )
         connection.commit()
-    finally:
         connection.close()
-    os.replace(temp_path, db_path)
+        os.chmod(temp_path, 0o644)
+        os.replace(temp_path, db_path)
+    except BaseException:
+        connection.close()
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _fts_query(query: str) -> str:
@@ -85,13 +91,12 @@ def search_archive(db_path: str, query: str, limit: int = 25) -> list[dict[str, 
 
 
 def search_current_articles(articles: list[dict], query: str) -> list[dict]:
-    """Return ARTICLES whose headline, blurb, or section contains QUERY (case-insensitive)."""
-    needle = query.strip().lower()
-    if not needle:
+    """Return ARTICLES where every whitespace-separated QUERY term appears (case-insensitive)."""
+    terms = query.lower().split()
+    if not terms:
         return []
     return [
         article for article in articles
-        if needle in str(article.get("headline", "")).lower()
-        or needle in str(article.get("blurb", "")).lower()
-        or needle in str(article.get("section", "")).lower()
+        if all(term in " ".join(str(article.get(key, "")) for key in ("headline", "blurb", "section")).lower()
+               for term in terms)
     ]

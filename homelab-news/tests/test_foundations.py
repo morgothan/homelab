@@ -116,6 +116,24 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(storage.load_json(path), {"headline": "Shōgun"})
             self.assertFalse(os.path.exists(f"{path}.tmp"))
 
+    def test_save_json_uses_unique_temp_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "state.json")
+            sources = []
+            real_replace = os.replace
+
+            def capture(src, dst):
+                sources.append(src)
+                real_replace(src, dst)
+
+            with patch("storage.os.replace", side_effect=capture):
+                storage.save_json(path, {"a": 1})
+                storage.save_json(path, {"a": 2})
+            self.assertEqual(len(sources), 2)
+            self.assertNotEqual(sources[0], sources[1])
+            self.assertNotIn(f"{path}.tmp", sources)
+            self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o644")
+
     def test_invalid_json_is_reported_and_returns_none(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "invalid.json")

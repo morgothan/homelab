@@ -20,6 +20,8 @@ MAX_SNAPSHOTS = 500
 _FIELDS = ("headline", "blurb", "section")
 
 _lock = threading.Lock()
+# Known article ids per snapshot file, so repeat page loads skip the file read.
+_known_ids: dict[str, set[str]] = {}
 
 
 def _edition_articles(edition: dict):
@@ -45,36 +47,46 @@ def _load() -> dict:
 def remember(editions: list[dict]) -> None:
     """Record story text for live editions' article ids not already stored."""
     captured_at = datetime.now(timezone.utc).isoformat()
+    candidates: dict[str, tuple[str, dict]] = {}
+    for edition in editions or []:
+        if not isinstance(edition, dict) or edition.get("live") is not True:
+            continue
+        date = str(edition.get("date") or "")
+        if not date:
+            continue
+        for article in _edition_articles(edition):
+            article_id = article.get("article_id")
+            if isinstance(article_id, str) and article_id:
+                candidates.setdefault(article_id, (date, article))
     with _lock:
+        path = ARTICLE_SNAPSHOTS_FILE
+        known = _known_ids.get(path)
+        if known is not None and all(article_id in known for article_id in candidates):
+            return
         entries = _load()
+        known = _known_ids[path] = known if known is not None else set(entries)
         changed = False
-        for edition in editions or []:
-            if not isinstance(edition, dict) or edition.get("live") is not True:
+        for article_id, (date, article) in candidates.items():
+            # An id's text cannot change without its fingerprint changing,
+            # so the first snapshot of an id stays authoritative.
+            if article_id in entries:
+                known.add(article_id)
                 continue
-            date = str(edition.get("date") or "")
-            if not date:
-                continue
-            for article in _edition_articles(edition):
-                article_id = article.get("article_id")
-                if not isinstance(article_id, str) or not article_id:
-                    continue
-                # An id's text cannot change without its fingerprint changing,
-                # so the first snapshot of an id stays authoritative.
-                if article_id in entries:
-                    continue
-                entries[article_id] = {
-                    "date": date,
-                    "headline": str(article.get("headline") or ""),
-                    "blurb": str(article.get("blurb") or ""),
-                    "section": str(article.get("section") or ""),
-                    "captured_at": captured_at,
-                }
-                changed = True
+            entries[article_id] = {
+                "date": date,
+                "headline": str(article.get("headline") or ""),
+                "blurb": str(article.get("blurb") or ""),
+                "section": str(article.get("section") or ""),
+                "captured_at": captured_at,
+            }
+            known.add(article_id)
+            changed = True
         if changed:
             # Dict order is insertion order, so the oldest snapshots drop first.
+            # ponytail: evicted ids stay in _known_ids; they are old and will not reappear live.
             while len(entries) > MAX_SNAPSHOTS:
                 entries.pop(next(iter(entries)))
-            storage.save_json(ARTICLE_SNAPSHOTS_FILE, {"articles": entries})
+            storage.save_json(path, {"articles": entries})
 
 
 def find(article_id: str, date: str) -> dict | None:

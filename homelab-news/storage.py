@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import tempfile
 from typing import Any
 from privacy import redact_data
 
@@ -29,21 +30,25 @@ def save_json(path: str, data: Any) -> None:
     behavior: a transient persistence failure must not terminate a long-running
     collector process.
     """
-    temporary_path = f"{path}.tmp"
+    temporary_path = None
     try:
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(temporary_path, "w", encoding="utf-8") as destination:
+        descriptor, temporary_path = tempfile.mkstemp(
+            dir=parent or ".", prefix=f".{os.path.basename(path)}.", suffix=".tmp")
+        with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
             json.dump(redact_data(data), destination, ensure_ascii=False)
             destination.flush()
             os.fsync(destination.fileno())
+        os.chmod(temporary_path, 0o644)
         os.replace(temporary_path, path)
     except (OSError, TypeError, ValueError) as error:
         log.warning("Failed to save %s: %s", path, error)
-        try:
-            os.unlink(temporary_path)
-        except FileNotFoundError:
-            pass
-        except OSError as cleanup_error:
-            log.debug("Failed to remove temporary file %s: %s", temporary_path, cleanup_error)
+        if temporary_path:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                log.debug("Failed to remove temporary file %s: %s", temporary_path, cleanup_error)

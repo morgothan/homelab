@@ -53,6 +53,11 @@ class SearchArchiveTests(unittest.TestCase):
 
         self.assertEqual(search_archive(self.db_path, "jellyfin"), [])
 
+    def test_current_search_requires_all_terms(self):
+        articles = [{"headline": "Cert nearing expiry"}]
+        self.assertEqual(search_current_articles(articles, "cert expiry"), articles)
+        self.assertEqual(search_current_articles(articles, "cert kopia"), [])
+
     def test_empty_query_returns_no_results(self):
         index_path = _write_index(self.archive_dir, [])
         ensure_index(self.db_path, self.archive_dir, index_path)
