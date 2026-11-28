@@ -43,7 +43,7 @@ class InvestigationTests(unittest.TestCase):
         article = {"headline": "DNS Failures Hit Resolver Agent", "blurb": "Six queries failed.", "section": "Public Works"}
         issue = {"source": "resolver-agent", "level": "error", "count": 6, "message": "resolver failed"}
         triage = {"decisions": [{
-            "id": investigations._fingerprint(article), "investigate": True,
+            "id": investigations.article_fingerprint(article), "investigate": True,
             "reason": "The upstream cause is not established.",
         }]}
         analysis = {
@@ -74,6 +74,101 @@ class InvestigationTests(unittest.TestCase):
             ))
             self.assertEqual(cached, reports)
             self.assertEqual(complete.await_count, 2)
+
+
+class ArticleFingerprintTests(unittest.TestCase):
+    def test_fingerprint_is_stable_and_ignores_section(self):
+        article = {"headline": "Resolver Agent Failed", "blurb": "Six queries failed.",
+                   "section": "Public Works"}
+        first = investigations.article_fingerprint(article)
+        self.assertEqual(first, investigations.article_fingerprint(dict(article)))
+        self.assertEqual(len(first), 20)
+        self.assertTrue(all(char in "0123456789abcdef" for char in first))
+        self.assertNotEqual(
+            first, investigations.article_fingerprint({**article, "headline": "Disk Full"}))
+
+
+class StoryEligibilityTests(unittest.TestCase):
+    ARTICLE = {"headline": "DNS Failures Hit Resolver Agent",
+               "blurb": "Six queries failed.", "section": "Public Works"}
+
+    def test_no_issues_is_ineligible_with_reason(self):
+        reason = investigations.story_eligibility(self.ARTICLE, [])
+        self.assertIsInstance(reason, str)
+        self.assertTrue(reason)
+
+    def test_routine_marker_is_ineligible_with_reason(self):
+        reason = investigations.story_eligibility(
+            {"headline": "Tdarr Update Available", "blurb": "Version 3 is pending.", "section": "City Hall"},
+            [{"message": "tdarr update pending"}],
+        )
+        self.assertIsInstance(reason, str)
+        self.assertIn("routine", reason.lower())
+
+    def test_operational_story_is_eligible(self):
+        self.assertIsNone(investigations.story_eligibility(
+            self.ARTICLE, [{"message": "resolver failed"}]))
+
+
+class InvestigateStoryTests(unittest.TestCase):
+    ARTICLE = {"headline": "DNS Failures Hit Resolver Agent",
+               "blurb": "Six queries failed.", "section": "Public Works"}
+    ISSUE = {"source": "resolver-agent", "level": "error", "count": 6,
+             "message": "resolver agent failed to resolve queries"}
+    ANALYSIS = {
+        "finding": "The evidence isolates failures to one agent.",
+        "confidence": "medium", "impact": "Six failed queries.",
+        "evidence": ["Only one agent emitted errors."], "alternatives": ["Transient upstream loss."],
+        "next_checks": ["Inspect resolver counters."], "limitations": "No packet-level evidence.",
+    }
+
+    def test_success_persists_one_report_with_fingerprint_and_incident_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive_path = os.path.join(tmp, "archive.json")
+            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", archive_path), \
+                    patch.object(investigations, "_complete",
+                                 AsyncMock(return_value=self.ANALYSIS)) as complete:
+                report = asyncio.run(investigations.investigate_story(
+                    article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
+                    llm_url="http://model", llm_model="local", llm_timeout=5,
+                ))
+            self.assertIsNotNone(report)
+            self.assertEqual(report["id"], investigations.article_fingerprint(self.ARTICLE))
+            self.assertEqual(report["triage_reason"], "Requested by reader")
+            self.assertEqual(report["confidence"], "medium")
+            self.assertTrue(report["incident_key"])
+            self.assertEqual(complete.await_count, 1)
+            self.assertEqual(complete.call_args.kwargs["system"],
+                             investigations._INVESTIGATION_SYSTEM_PROMPT)
+            with open(archive_path, encoding="utf-8") as source:
+                archived = json.load(source)
+            self.assertEqual([item["id"] for item in archived], [report["id"]])
+            self.assertEqual(archived[0]["incident_key"], report["incident_key"])
+
+    def test_llm_failure_returns_none_without_archiving(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive_path = os.path.join(tmp, "archive.json")
+            with patch.object(investigations.config, "INVESTIGATIONS_ARCHIVE_FILE", archive_path), \
+                    patch.object(investigations, "_complete", AsyncMock(return_value=None)):
+                report = asyncio.run(investigations.investigate_story(
+                    article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
+                    llm_url="http://model", llm_model="local", llm_timeout=5,
+                ))
+            self.assertIsNone(report)
+            self.assertFalse(os.path.exists(archive_path))
+
+    def test_missing_headline_or_model_returns_none_without_call(self):
+        with patch.object(investigations, "_complete", AsyncMock()) as complete:
+            self.assertIsNone(asyncio.run(investigations.investigate_story(
+                article={"headline": "", "blurb": "Text", "section": "City Hall"},
+                issues=[self.ISSUE], events=[], correlations=[],
+                llm_url="http://model", llm_model="local", llm_timeout=5,
+            )))
+            self.assertIsNone(asyncio.run(investigations.investigate_story(
+                article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
+                llm_url="", llm_model="local", llm_timeout=5,
+            )))
+        complete.assert_not_awaited()
 
 
 class IncidentIdentityTests(unittest.TestCase):
@@ -140,7 +235,7 @@ class IncidentIdentityTests(unittest.TestCase):
             "impact": "Log noise only.", "status": "complete",
         }
         triage = {"decisions": [{
-            "id": investigations._fingerprint(article), "investigate": True,
+            "id": investigations.article_fingerprint(article), "investigate": True,
             "reason": "The condition persists past the cooldown.",
         }]}
         analysis = {

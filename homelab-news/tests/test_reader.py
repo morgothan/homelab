@@ -33,6 +33,27 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.READER_FEED_FILE, os.path.join(config.DATA_DIR, "reader_feed.json"))
 
 
+class ArticleIdTests(unittest.TestCase):
+    def test_lead_and_section_articles_carry_stable_article_id(self):
+        lead = _article("Council Meets", "City Hall", "The council met.")
+        other = _article("Water Main Breaks", "Public Works", "Crews responded.")
+        record = {"date": "2026-11-20", "newspaper": [lead, other]}
+        edition = reader.project_edition(record)
+        self.assertEqual(edition["lead"]["article_id"], reader.article_fingerprint(lead))
+        section_article = _articles_in(edition, "Public Works")[0]
+        self.assertEqual(section_article["article_id"], reader.article_fingerprint(other))
+        # Projecting again yields the same id.
+        self.assertEqual(reader.project_edition(record)["lead"]["article_id"],
+                         edition["lead"]["article_id"])
+
+    def test_media_addition_carries_article_id(self):
+        addition = _article("2 New Library Additions", "Arts & Entertainment", source=SEERR,
+                            media_additions=["Alpha (2026)"])
+        edition = reader.project_edition({"date": "2026-11-20", "newspaper": [addition]})
+        projected = _articles_in(edition, "Arts & Entertainment")[0]
+        self.assertEqual(projected["article_id"], reader.article_fingerprint(addition))
+
+
 class ProjectEditionTests(unittest.TestCase):
     def test_lead_skips_media_additions(self):
         record = {

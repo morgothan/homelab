@@ -795,6 +795,51 @@ class InvestigationsTests(ReaderOpsTestCase):
         self.assertEqual(self.client.get("/api/reader/investigations/missing").status_code, 404)
 
 
+class InvestigationLookupTests(ReaderOpsTestCase):
+    REPORTS = [
+        {"id": "old-1", "headline": "Recurring Resolver Failure", "incident_key": "key-a",
+         "investigated_at": "2026-11-20T10:00:00+00:00", "confidence": "low", "status": "complete"},
+        {"id": "new-1", "headline": "Recurring Resolver Failure Again", "incident_key": "key-a",
+         "investigated_at": "2026-11-21T10:00:00+00:00", "confidence": "medium", "status": "complete"},
+        {"id": "other-1", "headline": "Disk Nearly Full", "incident_key": "key-b",
+         "investigated_at": "2026-11-19T10:00:00+00:00", "confidence": "high", "status": "complete"},
+    ]
+
+    def test_find_investigation_report_by_id(self):
+        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
+        found = reader_ops.find_investigation_report("new-1")
+        self.assertEqual(found["id"], "new-1")
+        self.assertEqual(found["headline"], "Recurring Resolver Failure Again")
+        self.assertIsNone(reader_ops.find_investigation_report("missing"))
+        self.assertIsNone(reader_ops.find_investigation_report(""))
+
+    def test_find_investigation_by_incident_key_prefers_newest(self):
+        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
+        found = reader_ops.find_investigation_by_incident_key("key-a")
+        self.assertEqual(found["id"], "new-1")
+        self.assertIsNone(reader_ops.find_investigation_by_incident_key("key-c"))
+        self.assertIsNone(reader_ops.find_investigation_by_incident_key(""))
+
+    def test_lookup_uses_the_grouped_archive_cache(self):
+        _write_json(self.paths["INVESTIGATIONS_ARCHIVE_FILE"], self.REPORTS)
+        loads = []
+        original = reader_ops.load_json
+
+        def counting_load(path):
+            loads.append(path)
+            return original(path)
+
+        patcher = patch.object(reader_ops, "load_json", counting_load)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        reader_ops.find_investigation_report("new-1")
+        reader_ops.find_investigation_report("other-1")
+        reader_ops.find_investigation_by_incident_key("key-a")
+
+        self.assertEqual(len(loads), 1)
+
+
 class ClassicBansTests(ReaderOpsTestCase):
     """The shared cache refactor must not change the classic ban endpoints."""
 

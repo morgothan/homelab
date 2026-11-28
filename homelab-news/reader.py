@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timezone
 
 from articles import SECTION_ORDER
-from investigations import significant_tokens
+from investigations import article_fingerprint, significant_tokens
 from storage import load_json, save_json
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ def _normalized_section(value: object) -> str:
 def _project_article(article: dict) -> dict:
     """Keep reader-facing article fields, adding optional source/media additions."""
     projected = {
+        "article_id": article_fingerprint(article),
         "headline": str(article.get("headline") or ""),
         "blurb": str(article.get("blurb") or ""),
         "section": _normalized_section(article.get("section")),

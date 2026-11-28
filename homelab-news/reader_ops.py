@@ -82,6 +82,33 @@ def _group_leader_id(group: dict) -> str:
     return _text(reports[0].get("id")) if reports else ""
 
 
+def find_investigation_report(report_id: str) -> dict | None:
+    """Return the cached archived report whose id is REPORT_ID, or None.
+
+    Reads the mtime-cached grouped archive so polling and start requests do not
+    reparse the multi-megabyte investigation archive on every call.
+    """
+    if not report_id:
+        return None
+    reports, _ = _grouped_archive()
+    for report in reports:
+        if _text(report.get("id")) == report_id:
+            return report
+    return None
+
+
+def find_investigation_by_incident_key(key: str) -> dict | None:
+    """Return the newest cached archived report for incident KEY, or None."""
+    if not key:
+        return None
+    reports, _ = _grouped_archive()
+    matches = [report for report in reports
+               if _text(report.get("incident_key")) == key]
+    if not matches:
+        return None
+    return max(matches, key=lambda report: _text(report.get("investigated_at")))
+
+
 def _cache_headers(max_age: int | None) -> dict[str, str]:
     if max_age is None:
         return {"Cache-Control": "no-store"}

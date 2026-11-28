@@ -38,6 +38,17 @@ _INCIDENT_HEX = re.compile(r"\b[0-9a-f]{12,}\b", re.I)
 _INCIDENT_IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b")
 _INCIDENT_NUMBER = re.compile(r"\b\d+(?:\.\d+)?\b")
 
+# Shared deep-analysis prompt for edition and reader-requested investigations.
+_INVESTIGATION_SYSTEM_PROMPT = (
+    "You are the read-only Investigation Desk for a homelab newspaper. Analyze only "
+    "the supplied evidence. Separate observation from inference and prefer the narrowest "
+    "cause consistent with the data. Never claim you ran a check absent from the packet. "
+    "Next checks must be read-only and must not change configuration, restart services, "
+    "install software, or remediate. Return only JSON with finding, confidence "
+    "(low/medium/high), impact, evidence (array), alternatives (array), next_checks "
+    "(array), and limitations."
+)
+
 
 INCIDENT_GROUP_THRESHOLD = 0.35  # min Jaccard similarity between two reports to be "same incident"
 
@@ -200,7 +211,8 @@ def _evidence_text(value: object, limit: int) -> str:
     return _PROMPT_INJECTION.sub("[UNTRUSTED DIRECTIVE REMOVED]", text)
 
 
-def _fingerprint(article: dict[str, Any]) -> str:
+def article_fingerprint(article: dict[str, Any]) -> str:
+    """Return a stable 20-character id from an article's headline and blurb."""
     material = f"{_clean(article.get('headline'), 200)}\n{_clean(article.get('blurb'), 600)}"
     return hashlib.sha256(material.encode()).hexdigest()[:20]
 
@@ -250,19 +262,34 @@ async def _complete(*, url: str, model: str, timeout: int, system: str,
     return _json_object(content)
 
 
+def story_eligibility(article: dict, issues: list[dict]) -> str | None:
+    """Return a human reason when ARTICLE is not worth investigating, else None.
+
+    A story needs raw incident evidence to investigate, a headline to identify it,
+    and must not be a routine operational marker (updates, scanner blocks, media
+    additions), which no amount of evidence would make useful to analyze.
+    """
+    if not issues:
+        return "No raw incident evidence accompanies this story."
+    headline = _clean(article.get("headline"), 200)
+    if not headline:
+        return "Story has no headline to investigate."
+    combined = f"{headline} {_clean(article.get('blurb'), 600)}".lower()
+    if any(marker in combined for marker in _ROUTINE_MARKERS):
+        return "Routine operational story; no investigation needed."
+    return None
+
+
 def select_candidates(articles: list[dict], issues: list[dict]) -> list[dict[str, str]]:
     """Select operational stories only when the edition contains raw issue evidence."""
-    if not issues:
-        return []
     candidates = []
     for article in articles:
+        if story_eligibility(article, issues) is not None:
+            continue
         headline = _clean(article.get("headline"), 200)
         blurb = _clean(article.get("blurb"), 600)
-        combined = f"{headline} {blurb}".lower()
-        if not headline or any(marker in combined for marker in _ROUTINE_MARKERS):
-            continue
         candidates.append({
-            "id": _fingerprint(article), "headline": headline, "blurb": blurb,
+            "id": article_fingerprint(article), "headline": headline, "blurb": blurb,
             "section": _clean(article.get("section"), 50),
             "incident_key": incident_key({"headline": headline}, issues),
         })
@@ -412,15 +439,8 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
     for article, decision in selected[:MAX_INVESTIGATIONS]:
         raw = await _complete(
             url=llm_url, model=llm_model, timeout=llm_timeout, max_tokens=1400,
-            system=(
-                "You are the read-only Investigation Desk for a homelab newspaper. Analyze only "
-                "the supplied evidence. Separate observation from inference and prefer the narrowest "
-                "cause consistent with the data. Never claim you ran a check absent from the packet. "
-                "Next checks must be read-only and must not change configuration, restart services, "
-                "install software, or remediate. Return only JSON with finding, confidence "
-                "(low/medium/high), impact, evidence (array), alternatives (array), next_checks "
-                "(array), and limitations."
-            ), payload=build_evidence(article, issues, events, correlations),
+            system=_INVESTIGATION_SYSTEM_PROMPT,
+            payload=build_evidence(article, issues, events, correlations),
         )
         report = _validate_report(raw, article, str(decision.get("reason") or "Cause unresolved"))
         if report:
@@ -437,6 +457,39 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
                 report.get("id") in candidate_ids
                 or report.get("incident_key") in candidate_keys
             )][:MAX_INVESTIGATIONS]
+
+
+async def investigate_story(*, article: dict, issues: list[dict], events: list[dict],
+                            correlations: list[dict], llm_url: str, llm_model: str,
+                            llm_timeout: int) -> dict[str, Any] | None:
+    """Investigate one reader-requested story and persist its report.
+
+    Builds the same candidate shape and evidence packet as the edition desk, using
+    the article fingerprint as the report id, then validates the model's analysis
+    (triage reason ``Requested by reader``). Returns ``None`` without touching the
+    archive when the dispatch fails or yields no usable report, so a failed request
+    leaves the desk unchanged and can be retried.
+    """
+    headline = _clean(article.get("headline"), 200)
+    blurb = _clean(article.get("blurb"), 600)
+    if not headline or not llm_url or not llm_model:
+        return None
+    candidate = {
+        "id": article_fingerprint({"headline": headline, "blurb": blurb}),
+        "headline": headline, "blurb": blurb,
+        "section": _clean(article.get("section"), 50),
+        "incident_key": incident_key({"headline": headline}, issues),
+    }
+    raw = await _complete(
+        url=llm_url, model=llm_model, timeout=llm_timeout, max_tokens=1400,
+        system=_INVESTIGATION_SYSTEM_PROMPT,
+        payload=build_evidence(candidate, issues, events, correlations),
+    )
+    report = _validate_report(raw, candidate, "Requested by reader")
+    if not report:
+        return None
+    persist_investigations([report])
+    return report
 
 
 def persist_investigations(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:

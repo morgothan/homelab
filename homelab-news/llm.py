@@ -8,9 +8,13 @@ edition generator stays in ``lib`` because it orchestrates many collectors.
 """
 
 import asyncio
+import fcntl
 import json
 import logging
+import os
 import re
+import tempfile
+from contextlib import asynccontextmanager
 from typing import Optional
 
 import httpx
@@ -19,10 +23,69 @@ from privacy import redact_data, redact_text
 from storage import load_json
 
 from config import (
-    CONTEXT_FILE, HOMELAB_INTEL_FILE, LOCAL, OLLAMA_TIMEOUT, VLLM_MODEL, VLLM_URL,
+    CONTEXT_FILE, DATA_DIR, HOMELAB_INTEL_FILE, LOCAL, OLLAMA_TIMEOUT, VLLM_MODEL, VLLM_URL,
 )
 
 log = logging.getLogger(__name__)
+
+
+def _lock_path() -> str:
+    """Return the newsroom LLM lock path, preferring DATA_DIR over the temp dir."""
+    candidate = os.path.join(DATA_DIR, "llm.lock")
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        if os.access(DATA_DIR, os.W_OK):
+            return candidate
+    except OSError:
+        pass
+    return os.path.join(tempfile.gettempdir(), "homelab-news-llm.lock")
+
+
+def _open_and_lock(path: str):
+    """Open PATH and take an exclusive advisory lock, returning the locked handle."""
+    handle = open(path, "a", encoding="utf-8")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def _acquire_lock(path: str):
+    """Acquire the exclusive lock at PATH, falling back to the temp dir when unwritable."""
+    try:
+        return _open_and_lock(path)
+    except OSError:
+        fallback = os.path.join(tempfile.gettempdir(), "homelab-news-llm.lock")
+        if path == fallback:
+            raise
+        return _open_and_lock(fallback)
+
+
+def _release_lock(handle) -> None:
+    """Release a lock handle acquired by :func:`_acquire_lock`."""
+    try:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
+@asynccontextmanager
+async def _newsroom_lock():
+    """Serialize LLM requests across processes with an exclusive file lock.
+
+    The blocking ``flock`` runs on a worker thread so one long generation blocks
+    other processes but never the asyncio event loop. A cross-process lock keeps the
+    edition workers, backfill, and reader-requested investigations from overlapping
+    on the single inference engine.
+    """
+    handle = await asyncio.to_thread(_acquire_lock, _lock_path())
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(_release_lock, handle)
+
 
 _CL100K_ENCODING = tiktoken.get_encoding("cl100k_base")
 
@@ -131,8 +194,9 @@ async def complete(messages: list[dict], *,
     model swap takes effect without a restart; callers may override either with
     ``url``/``model``. Pass ``response_format`` (e.g. ``{"type": "json_object"}``)
     to send a JSON-mode hint to the server; it is omitted from the body when
-    ``None``. Returns ``None`` and logs a warning on any transport, HTTP, or
-    parsing error.
+    ``None``. The request is serialized through :func:`_newsroom_lock`, so only one
+    LLM call runs across every newsroom process. Returns ``None`` and logs a
+    warning on any transport, HTTP, or parsing error.
     """
     base = url or VLLM_URL
     mdl = model or VLLM_MODEL
@@ -147,13 +211,14 @@ async def complete(messages: list[dict], *,
     if response_format is not None:
         payload["response_format"] = response_format
     try:
-        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
-            resp = await client.post(
-                f"{base}/v1/chat/completions",
-                json=payload,
-            )
-            resp.raise_for_status()
-            return resp.json()
+        async with _newsroom_lock():
+            async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
+                resp = await client.post(
+                    f"{base}/v1/chat/completions",
+                    json=payload,
+                )
+                resp.raise_for_status()
+                return resp.json()
     except Exception as e:
         log.warning("LLM completion failed (%s): %s", type(e).__name__, e)
         return None
