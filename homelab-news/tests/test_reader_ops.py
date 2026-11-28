@@ -255,7 +255,7 @@ class WireTests(ReaderOpsTestCase):
                        {"label": "lab-monitor", "detail": "LXC down"},
                        {"label": "beszel", "detail": "check failed"}],
             "hosts": {
-                "traefik.hirschnet": {
+                "traefik.example.invalid": {
                     "results": [
                         {"status": "update_available", "container": "mealie", "image": "mealie:latest",
                          "new_version": "v3.1"},
@@ -292,11 +292,11 @@ class WireTests(ReaderOpsTestCase):
         self.assertEqual(sources["Traefik"]["updates"], [])
         self.assertEqual(len(body["docker_updates"]), 5)
         first = body["docker_updates"][0]
-        self.assertEqual(first["host"], "traefik.hirschnet")
+        self.assertEqual(first["host"], "traefik.example.invalid")
         self.assertEqual(first["container"], "mealie")
         self.assertEqual(first["image"], "mealie:latest")
         self.assertEqual(first["new_version"], "v3.1")
-        self.assertEqual(first["howto"], update_howto(container="mealie", host="traefik.hirschnet"))
+        self.assertEqual(first["howto"], update_howto(container="mealie", host="traefik.example.invalid"))
         self.assertNotIn("redis", [row["container"] for row in body["docker_updates"]])
         self.assertNotIn("<div", response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -800,7 +800,7 @@ class InvestigationsTests(ReaderOpsTestCase):
             "investigated_at": "2026-11-27T10:00:00+00:00",
             "confidence": "high",
             "status": "complete",
-            "finding": "finding secret=supersecret9",
+            "finding": "finding secret=TESTVALUE9",
             "evidence": ["evidence1a", "evidence1b"],
         }])
 
@@ -810,7 +810,7 @@ class InvestigationsTests(ReaderOpsTestCase):
         report = response.json()["report"]
         self.assertEqual(report["id"], "report-1")
         self.assertEqual(report["evidence"], ["evidence1a", "evidence1b"])
-        self.assertNotIn("supersecret9", response.text)
+        self.assertNotIn("TESTVALUE9", response.text)
         self.assertIn("[REDACTED]", report["finding"])
 
     def test_unknown_investigation_is_404(self):

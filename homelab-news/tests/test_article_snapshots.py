@@ -87,11 +87,11 @@ class RememberTests(ArticleSnapshotsTestCase):
         self.assertEqual(entries[article["article_id"]]["blurb"], "Original blurb")
 
     def test_remember_redacts_credentials_from_story_text(self):
-        article = _projected(_article("Leaky Story", "api_key=hunter2 appeared in logs"))
+        article = _projected(_article("Leaky Story", "api_key=TESTVALUE appeared in logs"))
         article_snapshots.remember([_edition("2026-11-27", lead=article)])
 
         entry = self._stored()["articles"][article["article_id"]]
-        self.assertNotIn("hunter2", entry["blurb"])
+        self.assertNotIn("TESTVALUE", entry["blurb"])
         self.assertIn("[REDACTED]", entry["blurb"])
 
     def test_remember_caps_the_store_at_the_newest_entries(self):
