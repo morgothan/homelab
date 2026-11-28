@@ -23,12 +23,13 @@ def load_json(path: str) -> Any | None:
         return None
 
 
-def save_json(path: str, data: Any) -> None:
+def save_json(path: str, data: Any) -> bool:
     """Atomically replace PATH with a UTF-8 JSON representation of DATA.
 
     Errors are logged and suppressed for compatibility with the historical worker
     behavior: a transient persistence failure must not terminate a long-running
-    collector process.
+    collector process. Returns True once the file was replaced, False when the
+    save failed and was suppressed.
     """
     temporary_path = None
     try:
@@ -43,6 +44,7 @@ def save_json(path: str, data: Any) -> None:
             os.fsync(destination.fileno())
         os.chmod(temporary_path, 0o644)
         os.replace(temporary_path, path)
+        return True
     except (OSError, TypeError, ValueError) as error:
         log.warning("Failed to save %s: %s", path, error)
         if temporary_path:
@@ -52,3 +54,4 @@ def save_json(path: str, data: Any) -> None:
                 pass
             except OSError as cleanup_error:
                 log.debug("Failed to remove temporary file %s: %s", temporary_path, cleanup_error)
+    return False

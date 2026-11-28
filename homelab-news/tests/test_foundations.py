@@ -134,6 +134,15 @@ class StorageTests(unittest.TestCase):
             self.assertNotIn(f"{path}.tmp", sources)
             self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o644")
 
+    def test_save_json_returns_success_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "state.json")
+            self.assertTrue(storage.save_json(path, {"a": 1}))
+            with patch("storage.os.replace", side_effect=OSError("denied")):
+                self.assertFalse(storage.save_json(path, {"a": 2}))
+            self.assertEqual(storage.load_json(path), {"a": 1})
+            self.assertEqual(os.listdir(directory), ["state.json"])
+
     def test_invalid_json_is_reported_and_returns_none(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "invalid.json")

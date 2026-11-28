@@ -101,6 +101,15 @@ class RememberTests(ArticleSnapshotsTestCase):
         with patch.object(article_snapshots.storage, "load_json", side_effect=AssertionError("read")):
             article_snapshots.remember([edition])
 
+    def test_failed_save_is_retried_on_next_remember(self):
+        article = _projected(_article("Lead Story", "Lead blurb", "Weather"))
+        edition = _edition("2026-11-27", lead=article)
+        with patch.object(article_snapshots.storage, "save_json", return_value=False):
+            article_snapshots.remember([edition])
+        self.assertFalse(os.path.exists(self.path))
+        article_snapshots.remember([edition])
+        self.assertIn(article["article_id"], self._stored()["articles"])
+
     def test_remember_caps_the_store_at_the_newest_entries(self):
         editions = [
             _edition("2026-11-27", lead=_projected(_article(f"Story {index}")))

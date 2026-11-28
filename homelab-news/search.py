@@ -39,8 +39,9 @@ def _rebuild_index(db_path: str, archive_dir: str, index: list[dict]) -> None:
     descriptor, temp_path = tempfile.mkstemp(
         dir=os.path.dirname(db_path) or ".", prefix=f".{os.path.basename(db_path)}.", suffix=".tmp")
     os.close(descriptor)
-    connection = sqlite3.connect(temp_path)
+    connection = None
     try:
+        connection = sqlite3.connect(temp_path)
         connection.execute("CREATE VIRTUAL TABLE articles USING fts5(date, headline, blurb, section)")
         for entry in index:
             date = entry.get("date")
@@ -57,7 +58,8 @@ def _rebuild_index(db_path: str, archive_dir: str, index: list[dict]) -> None:
         os.chmod(temp_path, 0o644)
         os.replace(temp_path, db_path)
     except BaseException:
-        connection.close()
+        if connection is not None:
+            connection.close()
         try:
             os.unlink(temp_path)
         except OSError:

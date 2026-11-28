@@ -66,11 +66,12 @@ def remember(editions: list[dict]) -> None:
         entries = _load()
         known = _known_ids[path] = known if known is not None else set(entries)
         changed = False
+        stored: set[str] = set()
         for article_id, (date, article) in candidates.items():
             # An id's text cannot change without its fingerprint changing,
             # so the first snapshot of an id stays authoritative.
             if article_id in entries:
-                known.add(article_id)
+                stored.add(article_id)
                 continue
             entries[article_id] = {
                 "date": date,
@@ -79,14 +80,16 @@ def remember(editions: list[dict]) -> None:
                 "section": str(article.get("section") or ""),
                 "captured_at": captured_at,
             }
-            known.add(article_id)
+            stored.add(article_id)
             changed = True
         if changed:
             # Dict order is insertion order, so the oldest snapshots drop first.
             # ponytail: evicted ids stay in _known_ids; they are old and will not reappear live.
             while len(entries) > MAX_SNAPSHOTS:
                 entries.pop(next(iter(entries)))
-            storage.save_json(path, {"articles": entries})
+            if not storage.save_json(path, {"articles": entries}):
+                return  # leave ids unknown so the next call retries
+        known.update(stored)
 
 
 def find(article_id: str, date: str) -> dict | None:
