@@ -3,10 +3,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import hindsight
@@ -169,6 +170,43 @@ class InvestigateStoryTests(unittest.TestCase):
                 llm_url="", llm_model="local", llm_timeout=5,
             )))
         complete.assert_not_awaited()
+
+    def test_already_archived_id_returns_the_archived_report(self):
+        report_id = investigations.article_fingerprint(self.ARTICLE)
+        archived = {
+            "id": report_id, "headline": self.ARTICLE["headline"],
+            "investigated_at": "2026-11-20T10:00:00+00:00",
+            "confidence": "high", "status": "complete",
+            "finding": "The archived finding.", "impact": "Archived impact.",
+        }
+        with patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)), \
+                patch.object(investigations, "persist_investigations",
+                             MagicMock(return_value=[])) as persist, \
+                patch("reader_ops.find_investigation_report",
+                      lambda rid: archived if rid == report_id else None):
+            report = asyncio.run(investigations.investigate_story(
+                article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
+                llm_url="http://model", llm_model="local", llm_timeout=5,
+            ))
+        self.assertEqual(report, archived)
+        persist.assert_called_once()
+
+    def test_persistence_runs_off_the_event_loop(self):
+        threads = []
+
+        def fake_persist(reports):
+            threads.append(threading.current_thread())
+            return reports
+
+        with patch.object(investigations, "persist_investigations", fake_persist), \
+                patch.object(investigations, "_complete", AsyncMock(return_value=self.ANALYSIS)):
+            report = asyncio.run(investigations.investigate_story(
+                article=self.ARTICLE, issues=[self.ISSUE], events=[], correlations=[],
+                llm_url="http://model", llm_model="local", llm_timeout=5,
+            ))
+        self.assertIsNotNone(report)
+        self.assertEqual(len(threads), 1)
+        self.assertIsNot(threads[0], threading.main_thread())
 
 
 class IncidentIdentityTests(unittest.TestCase):

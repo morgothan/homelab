@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -79,6 +80,18 @@ class NewsroomLockTests(unittest.TestCase):
     async def _acquire_and_mark(self, events):
         async with llm._newsroom_lock():
             events.append("reacquired")
+
+    def test_release_runs_on_the_event_loop_thread(self):
+        threads = []
+        original = llm._release_lock
+
+        def recording_release(handle):
+            threads.append(threading.current_thread())
+            original(handle)
+
+        with patch.object(llm, "_release_lock", recording_release):
+            asyncio.run(self._acquire_and_mark([]))
+        self.assertEqual(threads, [threading.main_thread()])
 
 
 class CompleteUsesLockTests(unittest.TestCase):

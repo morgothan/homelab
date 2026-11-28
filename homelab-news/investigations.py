@@ -1,5 +1,6 @@
 """Automatic, read-only incident triage and evidence synthesis."""
 
+import asyncio
 import fcntl
 import hashlib
 import json
@@ -488,7 +489,16 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
     report = _validate_report(raw, candidate, "Requested by reader")
     if not report:
         return None
-    persist_investigations([report])
+    # Parsing and rewriting the multi-megabyte archive must not stall the event loop.
+    appended = await asyncio.to_thread(persist_investigations, [report])
+    if not appended:
+        # The id is already archived (e.g. an earlier request persisted it): return
+        # the archived report so the response and the archive agree.
+        from reader_ops import find_investigation_report
+
+        archived = find_investigation_report(report["id"])
+        if archived is not None:
+            return archived
     return report
 
 

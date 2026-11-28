@@ -84,7 +84,9 @@ async def _newsroom_lock():
     try:
         yield
     finally:
-        await asyncio.to_thread(_release_lock, handle)
+        # Releasing is a non-blocking unlock+close; doing it inline avoids queueing
+        # behind a blocked acquire on the single default executor.
+        _release_lock(handle)
 
 
 _CL100K_ENCODING = tiktoken.get_encoding("cl100k_base")
