@@ -340,7 +340,7 @@ class BlotterTests(ReaderOpsTestCase):
                    "category": "credential probe"}]
         _write_json(self.paths["IP_INTEL_FILE"], {
             "203.0.113.10": {"country_code": "US", "org": "Acme", "abuse_score": 100,
-                             "note": "token=abcdef123456"},
+                             "note": "token=TESTVALUE"},
             "203.0.113.11": {"country_code": "NL"},
             "198.51.100.20": {"country_code": "DE"},
             "192.0.2.30": {"country_code": "RU"},
@@ -375,7 +375,7 @@ class BlotterTests(ReaderOpsTestCase):
         self.assertEqual(intel["203.0.113.10"]["org"], "Acme")
         self.assertEqual(intel["198.51.100.20"]["country_code"], "DE")
         self.assertEqual(intel["192.0.2.30"]["country_code"], "RU")
-        self.assertNotIn("abcdef123456", response.text)
+        self.assertNotIn("TESTVALUE", response.text)
         for row in body["cf"] + body["cs"]:
             self.assertIn(row["ip"], intel)
 

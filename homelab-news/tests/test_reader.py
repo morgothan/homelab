@@ -410,12 +410,12 @@ class RebuildTests(unittest.TestCase):
     def test_redaction_applies_to_written_feed(self):
         self._write_day(
             "2026-11-20",
-            [_article("Story", "Weather", blurb="token: abcdef123456")],
+            [_article("Story", "Weather", blurb="token: TESTVALUE")],
         )
         reader.rebuild_archive_and_feed(self.archive_dir, self.index_path, self.feed_path)
         with open(self.feed_path, encoding="utf-8") as handle:
             content = handle.read()
-        self.assertNotIn("abcdef123456", content)
+        self.assertNotIn("TESTVALUE", content)
         self.assertIn("[REDACTED]", content)
 
     def test_rebuild_reader_feed_returns_count_without_archive_index(self):

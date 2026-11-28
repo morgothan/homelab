@@ -76,11 +76,11 @@ const WIRE: WireResponse = {
   ],
   docker_updates: [
     {
-      host: "traefik.hirschnet",
+      host: "traefik.example.invalid",
       container: "mealie",
       image: "mealie:latest",
       new_version: "v3.1",
-      howto: "On traefik.hirschnet: ./dc.sh pull mealie && ./dc.sh up -d mealie",
+      howto: "On traefik.example.invalid: ./dc.sh pull mealie && ./dc.sh up -d mealie",
     },
   ],
   alerts: ["Disk almost full", "lab-monitor: LXC down"],
@@ -152,7 +152,7 @@ describe("WirePage", () => {
     const rows = [...container.querySelectorAll(".wire-docker")];
     expect(rows).toHaveLength(1);
     const label = rows[0].querySelector(".wire-docker-label")!;
-    expect(label.textContent).toBe("traefik.hirschnet/mealie");
+    expect(label.textContent).toBe("traefik.example.invalid/mealie");
     expect(label.getAttribute("title")).toBe(WIRE.docker_updates[0].howto);
     expect(rows[0].querySelector(".wire-docker-image")!.textContent)
       .toBe("mealie:latest → v3.1");
