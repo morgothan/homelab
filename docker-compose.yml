@@ -1214,12 +1214,13 @@ services:
       - ${USERDIR}/docker/homelab-news/data:/data
       - ${USERDIR}/docker/homelab-news/log_suppress.patterns:/etc/log-suppress.patterns:ro
       - ${USERDIR}/docker/jellyseerr/settings.json:/seerr/settings.json:ro
-      - ${USERDIR}/docker/traefik/logs/access.log:/traefik/access.log:ro
+      - ${USERDIR}/docker/traefik/logs:/traefik/logs:ro   # dir, not file: a file bind pins the inode across logrotate
       - ${USERDIR}/docker/traefik/monitor:/traefik/monitor:ro
       - ${USERDIR}/docker/traefik/traefik.yml:/traefik/traefik.yml:ro
     environment:
       - LOCAL=${LOCAL}
       - LOKI_URL=${LOKI_URL}
+      - TRAEFIK_ACCESS_LOG=/traefik/logs/access.log
       # Known-benign syslog suppression list lives in the gitignored file mounted below
       # (${USERDIR}/docker/homelab-news/log_suppress.patterns); LOG_SUPPRESS_FILE enables it.
       - LOG_SUPPRESS_FILE=/etc/log-suppress.patterns
