@@ -243,6 +243,7 @@ services:
       - GF_SMTP_PASSWORD=${GRAFANA_SMTP_PASSWORD}
       - GF_SMTP_FROM_ADDRESS=grafana@${DOMAIN}
       - GF_SMTP_FROM_NAME=Grafana
+      - GF_ANALYTICS_REPORTING_ENABLED=false
     labels:
       - traefik.enable=true
         #external access  
