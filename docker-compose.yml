@@ -237,6 +237,11 @@ services:
       - GF_PUBLIC_DASHBOARDS_ENABLED=false
       - GF_FEATURE_TOGGLES_PUBLIC_DASHBOARDS=true
       - GF_LOG_LEVEL=warn
+      # Grafana 13.3.2 starts its search manifest watcher against the router's
+      # discovery source even when the router middleware is off, so it polls an
+      # empty manifest set forever and warns twice a cycle. Search is unaffected
+      # (built-in app manifests supply the fields); silence only that logger.
+      - GF_LOG_FILTERS=search-manifest-watcher:error
       - GF_SMTP_ENABLED=true
       - GF_SMTP_HOST=smtp-relay.brevo.com:587
       - GF_SMTP_USER=${GRAFANA_SMTP_USER}
