@@ -32,6 +32,22 @@ scrape_configs:
           job: traefik
           host: traefik.yourlocalname
           __path__: /var/log/traefik/access.log
+    # Drop read-only status polling from open browser tabs (~36% of lines) before Loki.
+    # GET + 200 only: any write, auth failure or error still ships. The file on disk keeps
+    # everything (CrowdSec / cf-fail2ban / lab-monitor read it directly). Do NOT add Synology
+    # /webapi/entry.cgi or Tdarr /api/v2/* here: those are POST endpoints that also carry writes.
+    pipeline_stages:
+      - json:
+          expressions:
+            method: RequestMethod
+            status: DownstreamStatus
+            rhost: RequestHost
+            path: RequestPath
+      - drop:
+          source: [method, status, rhost, path]
+          separator: " "
+          expression: '^GET 200 (proxmox\.\S+ /api2/json/(nodes/[^/]+/lxc/\d+/(status/current|pending)|cluster/(resources|tasks))|openbao\.\S+ /v1/sys/(health|seal-status)|grafana\.\S+ /api/prometheus/grafana/api/v1/rules)(\?\S*)?$'
+          drop_counter_reason: polling_noise
 
   - job_name: docker
     docker_sd_configs:
