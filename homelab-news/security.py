@@ -336,10 +336,12 @@ async def _fetch_loki_complete(
     page_size: int = 5000,
     max_depth: int = 64,
     max_requests: int = 4096,
+    max_error_splits: int = 3,
 ) -> tuple[list[tuple[dict, str, str]], dict]:
     """Compatibility wrapper around the packaged Loki collector."""
     collector = LokiCollector(
-        LOKI_URL, query, page_size=page_size, max_depth=max_depth, max_requests=max_requests
+        LOKI_URL, query, page_size=page_size, max_depth=max_depth,
+        max_requests=max_requests, max_error_splits=max_error_splits,
     )
     result = await collector.collect_ns(client, start_ns, end_ns)
     return result.events, result.metadata
@@ -461,10 +463,10 @@ async def check_loki(
         all_issues.append({
             "source": "loki",
             "level": "error",
-            "message": "Loki collection incomplete; one or more saturated time slices could not be exhausted",
+            "message": "Loki collection incomplete; one or more time slices could not be exhausted",
             "count": len(metadata["truncated_slices"]),
         })
-        log.error("Loki collection incomplete: %d saturated slices", len(metadata["truncated_slices"]))
+        log.error("Loki collection incomplete: %d unexhausted slices", len(metadata["truncated_slices"]))
     metadata["grouped_issues"] = len(all_issues)
     log.info(
         "Loki collection complete=%s entries=%d groups=%d requests=%d splits=%d",

@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import config
@@ -46,6 +48,36 @@ class _LokiClient:
         return _LokiResponse(selected)
 
 
+class _TimeoutClient:
+    def __init__(self, failures=1):
+        self.calls = 0
+        self.failures = failures
+
+    async def get(self, _url, params):
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise httpx.ReadTimeout("simulated timeout")
+        return _LokiResponse([])
+
+
+class _StatusClient:
+    def __init__(self, status_code, failures=1):
+        self.calls = 0
+        self.status_code = status_code
+        self.failures = failures
+
+    async def get(self, _url, params):
+        self.calls += 1
+        if self.calls <= self.failures:
+            return httpx.Response(self.status_code, request=httpx.Request("GET", "http://loki/test"))
+        return _LokiResponse([])
+
+
+class _ConnectErrorClient:
+    async def get(self, _url, params):
+        raise httpx.ConnectError("simulated connection failure")
+
+
 class LokiCollectionTests(unittest.TestCase):
     def test_saturated_windows_are_split_without_boundary_loss(self):
         values = [[str(timestamp), f"error {timestamp}"] for timestamp in range(1, 8)]
@@ -65,6 +97,48 @@ class LokiCollectionTests(unittest.TestCase):
         self.assertEqual(len(entries), 3)
         self.assertFalse(metadata["collection_complete"])
         self.assertEqual(metadata["truncated_slices"], [{"start_ns": 5, "end_ns": 5}])
+
+    def test_timeout_slice_is_split_and_recovered(self):
+        client = _TimeoutClient(failures=1)
+        entries, metadata = asyncio.run(_fetch_loki_complete(
+            client, "query", 0, 10_000_000_000, page_size=3, max_error_splits=3,
+        ))
+        self.assertEqual(entries, [])
+        self.assertTrue(metadata["collection_complete"])
+        self.assertEqual(metadata["error_splits"], 1)
+        self.assertEqual(metadata["truncated_slices"], [])
+        self.assertEqual(metadata["errors"], [])
+
+    def test_persistent_timeout_is_bounded_and_reported_incomplete(self):
+        client = _TimeoutClient(failures=99)
+        entries, metadata = asyncio.run(_fetch_loki_complete(
+            client, "query", 0, 10_000_000_000, page_size=3, max_error_splits=2,
+        ))
+        self.assertEqual(entries, [])
+        self.assertFalse(metadata["collection_complete"])
+        self.assertEqual(metadata["error_splits"], 2)
+        self.assertTrue(metadata["truncated_slices"])
+        self.assertTrue(metadata["errors"])
+        self.assertLessEqual(client.calls, 6)
+
+    def test_http_500_slice_is_split_and_recovered(self):
+        client = _StatusClient(500, failures=1)
+        entries, metadata = asyncio.run(_fetch_loki_complete(
+            client, "query", 0, 10_000_000_000, page_size=3, max_error_splits=3,
+        ))
+        self.assertEqual(entries, [])
+        self.assertTrue(metadata["collection_complete"])
+        self.assertEqual(metadata["error_splits"], 1)
+
+    def test_non_retryable_error_is_not_split(self):
+        client = _ConnectErrorClient()
+        entries, metadata = asyncio.run(_fetch_loki_complete(
+            client, "query", 0, 10_000_000_000, page_size=3, max_error_splits=3,
+        ))
+        self.assertEqual(entries, [])
+        self.assertFalse(metadata["collection_complete"])
+        self.assertEqual(metadata["error_splits"], 0)
+        self.assertEqual(len(metadata["truncated_slices"]), 1)
 
 
 class IssueCoverageTests(unittest.TestCase):
