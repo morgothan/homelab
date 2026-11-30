@@ -81,11 +81,15 @@ def build_cycle_events(*, docker_issues: list[dict], loki_issues: list[dict],
             if service in _GENERIC_SOURCES:
                 service = "infrastructure"
             count = max(1, int(issue.get("count") or 1))
-            event_type = "logs.error_spike" if count >= 3 else "logs.error_observed"
+            level = str(issue.get("level") or "warn")
+            if count >= 3:
+                event_type = "logs.error_spike" if level == "error" else "logs.repeated_warning"
+            else:
+                event_type = "logs.error_observed"
             first_seen = _timestamp(issue.get("first_seen"), fallback)
             last_seen = _timestamp(issue.get("last_seen"), first_seen)
             events.append(_event(event_type, service, source_kind, last_seen,
-                                 str(issue.get("level") or "warn"), {
+                                 level, {
                                      "count": count,
                                      "first_seen": first_seen,
                                      "last_seen": last_seen,

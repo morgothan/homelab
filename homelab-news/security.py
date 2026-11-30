@@ -95,6 +95,19 @@ CONCERNING = re.compile(
     re.I,
 )
 
+_ERROR_TOKEN = re.compile(r"\b(?:error|critical|fatal)\b", re.I)
+_ERROR_ZERO_FIELD = re.compile(r"\b(?:error|critical|fatal)\b\s*[:=]\s*0(?![\w.])", re.I)
+
+
+def _is_error_level(line: str) -> bool:
+    """Return True when LINE carries an error word outside a zero-valued field.
+
+    Structured logs use ``error: 0`` / ``error=0`` to mean "no error"; the
+    literal word must not promote those lines to level=error.
+    """
+    return bool(_ERROR_TOKEN.search(_ERROR_ZERO_FIELD.sub("", line)))
+
+
 _ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
@@ -242,7 +255,7 @@ def _collect_issues(source: str, lines: list) -> tuple[list[dict], dict[str, int
         key = _dedup_key(source, line)
         seen[key] += 1
         if seen[key] == 1:
-            level = "error" if re.search(r"\b(?:error|critical|fatal)\b", line, re.I) else "warn"
+            level = "error" if _is_error_level(line) else "warn"
             issue = {"source": source, "level": level,
                      "message": line[:300], "_key": key}
             if observed_at:

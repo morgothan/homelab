@@ -81,6 +81,27 @@ class CorrelationTests(unittest.TestCase):
         self.assertEqual(issues[0]["first_seen"], "2026-08-24T12:00:00+00:00")
         self.assertEqual(issues[0]["last_seen"], "2026-08-24T12:02:00+00:00")
 
+    def test_zero_valued_error_field_is_not_error_level(self):
+        line = (
+            "kernel: wlan: [0:I:ANY] [UNSPECIFIED] vap-4(wifi2ap7):BTM: STA "
+            "02:00:5e:10:00:01 RSSI: -76, candidates: 9, error: 0, flags: ALLOW (0x1)"
+        )
+
+        issues, _ = _collect_issues("example-ap", [line])
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["level"], "warn")
+
+    def test_real_error_word_still_sets_error_level(self):
+        issues, _ = _collect_issues("traefik", ["backend error: connection refused"])
+
+        self.assertEqual(issues[0]["level"], "error")
+
+    def test_nonzero_error_field_still_sets_error_level(self):
+        issues, _ = _collect_issues("traefik", ["request error: 5"])
+
+        self.assertEqual(issues[0]["level"], "error")
+
     def test_aliases_normalize_to_shared_service(self):
         self.assertEqual(normalize_service("edge-gateway"), "traefik")
         self.assertEqual(normalize_service("Traefik"), "traefik")
@@ -138,6 +159,43 @@ class CorrelationTests(unittest.TestCase):
                 "results": [{"container": "traefik", "status": "update_available"}],
             }}, os.path.join(tmp, "update_state.json"), "2026-08-24T12:01:00+00:00")
         self.assertEqual(correlate_events(log_events + update_events), [])
+
+    def test_repeated_warning_is_not_an_error_spike(self):
+        events = build_cycle_events(
+            docker_issues=[],
+            loki_issues=[{
+                "source": "example-ap",
+                "level": "warn",
+                "message": "kernel: BTM: STA 02:00:5e:10:00:01 RSSI: -76, error: 0",
+                "count": 28,
+                "first_seen": "2026-11-30T05:01:00+00:00",
+                "last_seen": "2026-11-30T12:26:00+00:00",
+            }],
+            bans=[],
+            observed_at="2026-11-30T12:26:00+00:00",
+        )
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "logs.repeated_warning")
+        self.assertEqual(events[0]["severity"], "warn")
+        self.assertEqual(events[0]["attributes"]["count"], 28)
+
+    def test_repeated_error_remains_an_error_spike(self):
+        events = build_cycle_events(
+            docker_issues=[],
+            loki_issues=[{
+                "source": "traefik",
+                "level": "error",
+                "message": "backend failures",
+                "count": 8,
+            }],
+            bans=[],
+            observed_at="2026-11-30T12:26:00+00:00",
+        )
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "logs.error_spike")
+        self.assertEqual(events[0]["severity"], "error")
 
     def test_update_first_detection_emits_event(self):
         hosts = {"local": {"ts": "2026-08-24T12:00:00+00:00", "results": [{
