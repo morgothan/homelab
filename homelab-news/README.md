@@ -46,7 +46,7 @@ The Solid reader owns the root routes; each page is a client route that fetches 
 | **Service timeline** | `/service/{name}` | One service's chronological events from the 90-day ledger | Live from the event ledger |
 | **Search** | `/search` | Full-text search over article headlines/blurbs across today, Current Events, and the archive | Live query |
 | **Investigations** | `/investigations` | Durable Investigation Desk reports, grouped by recurring condition | Persisted per investigation |
-| **Investigation report** | `/investigations/{id}` | One Investigation Desk report | Persisted per investigation |
+| **Investigation report** | `/investigations/{id}` | One Investigation Desk report, including a copy-paste prompt for a deeper manual investigation | Persisted per investigation |
 | **Story investigation** | `/investigate/{article_id}?date=…` | Starts or joins a reader-requested, read-only investigation for one story; polls status and renders the report | On demand; cached per article |
 
 Any other top-level path returns the client shell; `/api/*` and `/assets/*` are reserved for their own handlers, and `/reader/*` and `/classic/*` redirect to root paths.
@@ -74,7 +74,7 @@ The server-rendered `/classic/*` pages are retired: every `/classic/{path}` redi
 | `GET /api/reader/service/{name}?offset=0&limit=N` | Paged events for one service | Default 100, max 500; 404 when unknown |
 | `GET /api/reader/investigations?offset=0&limit=N` | Investigation groups with bounded leader summaries | Default 20, max 50; cached 5 minutes |
 | `GET /api/reader/investigations/group/{id}?offset=0&limit=N` | Paged full reports for one group | Default 50, max 100 |
-| `GET /api/reader/investigations/{report_id}` | One archived report | Cached 5 minutes |
+| `GET /api/reader/investigations/{report_id}` | One archived report with its copy-paste handoff prompt | Cached 5 minutes |
 | `POST /api/reader/investigations/start` | Start or join a story investigation (`{article_id, date}`) | 202 queued/running, 200 complete/ineligible, 404 stale when the id is gone from both the current editions and the snapshot store, 429 busy; one active investigation at a time |
 | `GET /api/reader/investigations/status/{article_id}?date=…` | Poll a story investigation | Registry, then cached archive, then missing |
 
@@ -89,6 +89,15 @@ log condition already investigated within `INCIDENT_REINVESTIGATE_HOURS` (defaul
 168 hours) reuses that analysis, so a differently worded headline for the same
 condition does not pay for another investigation. The investigator cannot execute
 commands or make infrastructure changes.
+
+Each full report also serves a `handoff_prompt`: a copy-paste brief built from the
+report's summary, evidence excerpts, suggested read-only checks, alternatives, and
+limitations. It instructs a separate agent that it may SSH and run diagnostics but
+must not change configuration, restart services, or edit files until the reader
+approves a proposed fix. The news app never executes this prompt; the reader copies
+it into an agent manually. Group report pages omit it to keep paged payloads
+bounded, and the list view fetches it from the report's detail endpoint when the
+reader opens the prompt.
 
 A reader can also request an investigation for a story without one by opening its
 story investigation page. The desk runs one at a time behind a cross-process

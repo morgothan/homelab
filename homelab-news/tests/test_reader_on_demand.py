@@ -40,6 +40,11 @@ ISSUE = {"source": "resolver-agent", "level": "error", "count": 6,
          "message": "resolver agent crashed"}
 
 
+def _with_prompt(report):
+    """The payload the API serves: the archived report plus its handoff prompt."""
+    return {**report, "handoff_prompt": investigations.handoff_prompt(report)}
+
+
 def _write_json(path, data):
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
@@ -171,7 +176,7 @@ class StartTests(OnDemandTestCase):
                 finished = self._poll(client)
                 self.assertEqual(finished.status_code, 200)
                 self.assertEqual(finished.json()["status"], "complete")
-                self.assertEqual(finished.json()["report"], REPORT)
+                self.assertEqual(finished.json()["report"], _with_prompt(REPORT))
                 investigate.assert_awaited_once()
 
     def test_duplicate_start_does_not_schedule_a_second_investigation(self):
@@ -264,7 +269,7 @@ class StartTests(OnDemandTestCase):
             self.assertEqual(response.status_code, 200)
             body = response.json()
             self.assertEqual(body["status"], "complete")
-            self.assertEqual(body["report"], REPORT)
+            self.assertEqual(body["report"], _with_prompt(REPORT))
             lookup.assert_called_once_with(_article_id())
             investigate.assert_not_called()
             self.assertEqual(self.jobs, {})
@@ -578,7 +583,7 @@ class StatusTests(OnDemandTestCase):
             response = client.get(f"/api/reader/investigations/status/{_article_id()}",
                                   params={"date": DATE})
 
-        self.assertEqual(response.json(), {"status": "complete", "report": REPORT})
+        self.assertEqual(response.json(), {"status": "complete", "report": _with_prompt(REPORT)})
 
     def test_registry_job_wins_over_the_archive(self):
         key = f"{DATE}:{_article_id()}"

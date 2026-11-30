@@ -67,6 +67,7 @@ const REPORT: InvestigationReport = {
   alternatives: ["Restart resolver"],
   next_checks: ["Read dmesg"],
   limitations: "Single-node evidence only",
+  handoff_prompt: "Detailed handoff prompt for the resolver incident.",
 };
 
 describe("InvestigatePage", () => {
@@ -127,6 +128,12 @@ describe("InvestigatePage", () => {
     );
     const editionLinks = [...container.querySelectorAll(".investigate-back")];
     expect(editionLinks[1].getAttribute("href")).toBe(`/archive/${DATE}`);
+
+    const handoff = container.querySelector(".investigation-handoff")!;
+    expect(handoff.querySelector(".investigation-handoff-prompt")!.textContent).toBe(
+      REPORT.handoff_prompt,
+    );
+    expect(handoff.querySelector(".investigation-handoff-copy")!.textContent).toBe("Copy prompt");
   });
 
   it("polls queued work until it starts running", async () => {

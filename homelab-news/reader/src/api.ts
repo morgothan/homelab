@@ -286,6 +286,8 @@ export interface InvestigationReport extends InvestigationSummary {
   next_checks: string[];
   limitations: string;
   triage_reason: string;
+  /** Copy-paste brief for a deeper manual investigation; full-report payloads only. */
+  handoff_prompt?: string;
 }
 
 /** A cluster of reports describing the same incident, identified by its newest report. */

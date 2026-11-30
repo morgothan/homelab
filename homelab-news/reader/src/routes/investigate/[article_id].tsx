@@ -265,7 +265,7 @@ export function InvestigatePage(props: { articleId: string; date: string }) {
         </Show>
 
         <Show when={phase() === "complete" && report()}>
-          {(payload) => <InvestigationAnalysis report={payload()} />}
+          {(payload) => <InvestigationAnalysis report={payload()} handoffOpen />}
         </Show>
       </Show>
     </article>

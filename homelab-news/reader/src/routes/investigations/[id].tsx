@@ -96,7 +96,7 @@ export function InvestigationDetail(props: { id: string }) {
               <p class="kicker">Investigation report</p>
               <h1 class="page-title">Filed findings.</h1>
             </header>
-            <InvestigationAnalysis report={payload()} link={false} />
+            <InvestigationAnalysis report={payload()} link={false} handoffOpen />
           </>
         )}
       </Show>

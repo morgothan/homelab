@@ -19,7 +19,7 @@ from config import (
     TREND_INTELLIGENCE_FILE, UPDATES_FILE,
 )
 import article_snapshots
-from investigations import grouped_archive
+from investigations import grouped_archive, with_handoff_prompt
 import media
 import newsroom_db
 from privacy import redact_data
@@ -415,5 +415,6 @@ def investigation_detail(report_id: str):
     reports, _ = grouped_archive()
     for report in reports:
         if text(report.get("id")) == report_id:
-            return JSONResponse({"report": report}, headers=cache_headers(300))
+            return JSONResponse({"report": with_handoff_prompt(report)},
+                                headers=cache_headers(300))
     raise HTTPException(status_code=404, detail="investigation not found")

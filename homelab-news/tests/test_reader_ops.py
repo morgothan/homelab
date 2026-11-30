@@ -737,6 +737,8 @@ class InvestigationsTests(ReaderOpsTestCase):
         self.assertEqual(body["reports"][0]["id"], "same-199")
         self.assertEqual(body["reports"][-1]["id"], "same-150")
         self.assertEqual(body["reports"][0]["finding"], "same finding text")
+        # Group pages stay bounded: the handoff prompt is detail-only.
+        self.assertNotIn("handoff_prompt", body["reports"][0])
         self.assertIs(body["has_more"], True)
         self.assertLess(len(response.content), 50_000)
         self.assertEqual(response.headers["cache-control"], "max-age=300")
@@ -821,6 +823,9 @@ class InvestigationsTests(ReaderOpsTestCase):
         self.assertEqual(report["evidence"], ["evidence1a", "evidence1b"])
         self.assertNotIn("TESTVALUE9", response.text)
         self.assertIn("[REDACTED]", report["finding"])
+        self.assertIn("handoff_prompt", report)
+        self.assertIn("Detailed Delta incident", report["handoff_prompt"])
+        self.assertNotIn("TESTVALUE9", report["handoff_prompt"])
 
     def test_unknown_investigation_is_404(self):
         self._write_reports(3)

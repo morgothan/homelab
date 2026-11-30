@@ -29,7 +29,7 @@ import newsroom_db
 from privacy import redact_data
 from investigations import (
     article_fingerprint, find_investigation_by_incident_key, find_investigation_report,
-    incident_key, investigate_story, story_eligibility,
+    incident_key, investigate_story, story_eligibility, with_handoff_prompt,
 )
 from reader_common import ET, clean, load_redacted, text, valid_date
 
@@ -149,7 +149,7 @@ def _job_payload(job: dict, with_story: bool) -> dict:
     if with_story:
         payload["story"] = job["story"]
     if job.get("report") is not None:
-        payload["report"] = job["report"]
+        payload["report"] = with_handoff_prompt(job["report"])
     if job.get("reason"):
         payload["reason"] = job["reason"]
     return payload
@@ -268,7 +268,8 @@ async def start_investigation(request: Request):
     incident = incident_key({"headline": story["headline"]}, issues)
     cached = await asyncio.to_thread(_cached_report, article_id, incident)
     if cached is not None:
-        return JSONResponse({"status": "complete", "story": story, "report": cached})
+        return JSONResponse({"status": "complete", "story": story,
+                             "report": with_handoff_prompt(cached)})
 
     key = f"{date}:{article_id}"
     # The registry checks below through registration run without an await, so
@@ -300,5 +301,5 @@ async def investigation_status(article_id: str, date: str = ""):
 
     report = await asyncio.to_thread(find_investigation_report, article_id)
     if report is not None:
-        return JSONResponse({"status": "complete", "report": report})
+        return JSONResponse({"status": "complete", "report": with_handoff_prompt(report)})
     return JSONResponse({"status": "missing"})

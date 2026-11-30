@@ -298,6 +298,11 @@ describe("InvestigationsPage", () => {
     expect(reports[0].querySelector(".investigation-report-link")!.getAttribute("href")).toBe(
       "/investigations/r-2",
     );
+    // Group payloads omit the prompt; the list view loads it on demand.
+    const handoff = reports[0].querySelector(".investigation-handoff")!;
+    const prompt = handoff.querySelector(".investigation-handoff-prompt") as HTMLElement;
+    expect(prompt.hidden).toBe(true);
+    expect(prompt.textContent).toBe("");
 
     latestObserver().fire(true);
     await settle();
@@ -398,6 +403,55 @@ describe("InvestigationsPage", () => {
       "Incident r-0",
     ]);
     expect(container.querySelector(".feed-sentinel")).toBeNull();
+  });
+
+  it("loads a group report's handoff prompt on demand", async () => {
+    installObserver();
+    const row = report("r-2");
+    const fetch = stubFetch(
+      jsonResponse(listResponse(1, [groupSummary("g-1", 1, row)])),
+      jsonResponse(groupResponse("g-1", 1, [row], false)),
+      jsonResponse({ report: { ...row, handoff_prompt: "Fetched handoff prompt." } }),
+    );
+    const container = mount();
+    await settle();
+
+    (container.querySelector(".investigation-group-summary") as HTMLButtonElement).click();
+    await settle();
+
+    const handoff = container.querySelector(".investigation-handoff")!;
+    const prompt = handoff.querySelector(".investigation-handoff-prompt") as HTMLElement;
+    (handoff.querySelector(".investigation-handoff-toggle") as HTMLButtonElement).click();
+    await settle();
+
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls[2][0]).toBe("/api/reader/investigations/r-2");
+    expect(prompt.hidden).toBe(false);
+    expect(prompt.textContent).toBe("Fetched handoff prompt.");
+  });
+
+  it("copies a group report's prompt after loading it on demand", async () => {
+    installObserver();
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const row = report("r-2");
+    stubFetch(
+      jsonResponse(listResponse(1, [groupSummary("g-1", 1, row)])),
+      jsonResponse(groupResponse("g-1", 1, [row], false)),
+      jsonResponse({ report: { ...row, handoff_prompt: "Fetched handoff prompt." } }),
+    );
+    const container = mount();
+    await settle();
+
+    (container.querySelector(".investigation-group-summary") as HTMLButtonElement).click();
+    await settle();
+
+    const handoff = container.querySelector(".investigation-handoff")!;
+    (handoff.querySelector(".investigation-handoff-copy") as HTMLButtonElement).click();
+    await settle();
+
+    expect(writeText).toHaveBeenCalledWith("Fetched handoff prompt.");
+    expect(handoff.querySelector(".investigation-handoff-status")!.textContent).toBe("Copied");
   });
 
   it("requests a group's first page once when reopened before it settles", async () => {

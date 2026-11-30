@@ -70,6 +70,7 @@ const REPORT: InvestigationReport = {
   alternatives: ["Restart resolver", "Replace SD card"],
   next_checks: ["Read dmesg", "Check SD health"],
   limitations: "Single-node evidence only",
+  handoff_prompt: "Detailed handoff prompt for the DNS resolver incident.",
 };
 
 describe("InvestigationDetail", () => {
@@ -110,6 +111,30 @@ describe("InvestigationDetail", () => {
     expect(container.querySelector(".investigation-detail-back")!.getAttribute("href")).toBe(
       "/investigations",
     );
+
+    const handoff = container.querySelector(".investigation-handoff");
+    expect(handoff).not.toBeNull();
+    expect(handoff!.querySelector(".investigation-handoff-title")!.textContent).toBe(
+      "For a more detailed analysis/fix",
+    );
+    const prompt = handoff!.querySelector(".investigation-handoff-prompt") as HTMLElement;
+    expect(prompt.textContent).toBe(REPORT.handoff_prompt);
+    expect(prompt.hidden).toBe(false);
+    expect(handoff!.querySelector(".investigation-handoff-copy")!.textContent).toBe("Copy prompt");
+  });
+
+  it("copies the handoff prompt to the clipboard", async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    stubFetch(jsonResponse({ report: REPORT }));
+    const container = mount("r-1");
+    await settle();
+
+    (container.querySelector(".investigation-handoff-copy") as HTMLButtonElement).click();
+    await settle();
+
+    expect(writeText).toHaveBeenCalledWith(REPORT.handoff_prompt);
+    expect(container.querySelector(".investigation-handoff-status")!.textContent).toBe("Copied");
   });
 
   it("shows a not-found state for an unknown report id", async () => {
