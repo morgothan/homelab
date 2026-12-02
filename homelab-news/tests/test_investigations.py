@@ -525,7 +525,8 @@ class HindsightRetainInvestigationTests(unittest.TestCase):
         items = payload["items"]
         self.assertEqual(len(items), 1)
         item = items[0]
-        self.assertEqual(item["document_id"], "investigation_incident-123")
+        self.assertEqual(item["document_id"], hindsight.investigation_document_id(self.REPORT))
+        self.assertTrue(item["document_id"].startswith("investigation_2026-10_"))
         self.assertEqual(
             item["content"],
             "Investigation (medium): Resolver Agent Failed. "
@@ -533,6 +534,16 @@ class HindsightRetainInvestigationTests(unittest.TestCase):
         )
         self.assertEqual(item["context"], "Investigation Desk | Resolver Agent Failed")
         self.assertEqual(item["timestamp"], "2026-10-15T12:00:00+00:00")
+
+    def test_document_id_merges_reruns_of_a_story_within_a_month(self):
+        doc_id = hindsight.investigation_document_id
+        a = {"headline": "AS34343 Flagged After Two IPs Banned", "investigated_at": "2026-11-02T00:00:00Z"}
+        b = {"headline": "AS34343 flagged after two banned IPs", "investigated_at": "2026-11-20T00:00:00Z"}
+        hot = {"headline": "Spark Above 96% Memory", "investigated_at": "2026-11-02T00:00:00Z"}
+        self.assertEqual(doc_id(a), doc_id(b))                     # word order / case
+        self.assertEqual(doc_id(hot), doc_id({**hot, "headline": "Spark Above 97% Memory"}))
+        self.assertNotEqual(doc_id(a), doc_id({**a, "investigated_at": "2026-12-01T00:00:00Z"}))
+        self.assertNotEqual(doc_id(a), doc_id({**a, "headline": "AS99999 Flagged After Two IPs Banned"}))
 
     def test_noop_returns_none_when_hindsight_unconfigured(self):
         with patch.object(hindsight, "HINDSIGHT_URL", ""):

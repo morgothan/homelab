@@ -6,7 +6,9 @@ Hindsight is unconfigured or unreachable.
 """
 
 import asyncio
+import hashlib
 import logging
+import re
 import time
 from datetime import datetime
 
@@ -116,20 +118,36 @@ def _investigation_timestamp(report: dict) -> str:
     return str(raw)
 
 
+def investigation_document_id(report: dict) -> str:
+    """One Hindsight document per story per month.
+
+    Report ids hash headline + blurb, and blurbs carry live counts, so every
+    re-investigation of a recurring story got a new id and Hindsight kept every copy
+    (one story had 116). Hindsight upserts on document_id, so keying on the headline's
+    word set (bare numbers/percentages dropped, order ignored) plus the month makes a
+    re-run replace that month's copy while earlier months stay as history.
+    """
+    words = sorted({w for w in re.findall(r"[a-z0-9%]+", str(report.get("headline", "")).lower())
+                    if not re.fullmatch(r"[\d%]+", w)})
+    digest = hashlib.sha256(" ".join(words).encode()).hexdigest()[:16]
+    return f"investigation_{_investigation_timestamp(report)[:7]}_{digest}"
+
+
 async def hindsight_retain_investigations(reports: list[dict]) -> None:
     """Fire-and-forget: store investigation reports as memories for future recall."""
     if not HINDSIGHT_URL or not reports:
         return
-    items = [
-        {
+    by_doc = {  # last report wins when one batch holds two runs of the same story
+        investigation_document_id(r): {
             "content": f"Investigation ({r.get('confidence', 'low')}): {r['headline']}. "
                        f"{r.get('finding', '')} — impact: {r.get('impact', '')}",
             "context": f"Investigation Desk | {r['headline']}",
-            "document_id": f"investigation_{r['id']}",
+            "document_id": investigation_document_id(r),
             "timestamp": _investigation_timestamp(r),
         }
         for r in reports
-    ]
+    }
+    items = list(by_doc.values())
     try:
         async with httpx.AsyncClient(timeout=HINDSIGHT_TIMEOUT) as client:
             resp = await client.post(
