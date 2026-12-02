@@ -82,14 +82,34 @@ class BeszelCollectorTests(unittest.TestCase):
     def test_exempt_host_still_reports_down_and_disk(self):
         result = self._collect(
             [
-                {"name": "compute-a", "status": "down", "info": {"mp": 98, "dp": 10}},
-                {"name": "compute-b", "status": "up", "info": {"mp": 96, "dp": 95}},
+                {"name": "compute-a", "host": "compute-a.example.invalid", "status": "down",
+                 "info": {"mp": 98, "dp": 10}},
+                {"name": "compute-b", "host": "compute-b.example.invalid", "status": "up",
+                 "info": {"mp": 96, "dp": 95}},
             ],
             BeszelSettings(expected_high_memory_hosts=("compute-a", "compute-b")),
         )
         self.assertEqual(
             result["alerts"],
-            ["HOST DOWN: compute-a (down)", "DISK WARNING: compute-b: disk 95%"],
+            ["HOST DOWN: compute-a (compute-a.example.invalid, down)",
+             "DISK WARNING: compute-b: disk 95%"],
+        )
+
+    def test_down_alert_names_dns_host_to_prevent_role_substitution(self):
+        result = self._collect(
+            [
+                {"name": "NAS", "host": "nas.example.invalid", "status": "down", "info": {}},
+                {"name": "SMSF", "host": "smsf.example.invalid", "status": "up",
+                 "info": {"cpu": 1, "mp": 10, "dp": 10}},
+            ],
+            BeszelSettings(),
+        )
+        self.assertEqual(
+            result["alerts"], ["HOST DOWN: NAS (nas.example.invalid, down)"]
+        )
+        self.assertEqual(
+            result["info"],
+            ["Beszel: 1/2 hosts up; DOWN: NAS (nas.example.invalid, down)"],
         )
 
     def test_missing_memory_value_is_not_alerted(self):

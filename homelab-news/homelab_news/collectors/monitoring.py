@@ -344,6 +344,7 @@ async def check_beszel(settings: BeszelSettings | None = None) -> dict:
         down, high_disk, high_mem, ok = [], [], [], []
         for s in systems:
             name   = s.get("name", "unknown")
+            host   = s.get("host", "unknown")
             status = s.get("status", "unknown")
             info   = s.get("info") or {}
             cpu    = _numeric_or_zero(info.get("cpu"))
@@ -351,7 +352,7 @@ async def check_beszel(settings: BeszelSettings | None = None) -> dict:
             dp     = _numeric_or_zero(info.get("dp"))   # disk %
 
             if status != "up":
-                down.append(f"{name} ({status})")
+                down.append(f"{name} ({host}, {status})")
             elif dp > 90:
                 high_disk.append(f"{name}: disk {dp:.0f}%")
             elif mp > policy.memory_warn_pct and name.casefold() not in expected_high_memory:

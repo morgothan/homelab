@@ -39,7 +39,9 @@ _INVESTIGATION_SYSTEM_PROMPT = (
     "Next checks must be read-only and must not change configuration, restart services, "
     "install software, or remediate. Return only JSON with finding, confidence "
     "(low/medium/high), impact, evidence (array), alternatives (array), next_checks "
-    "(array), and limitations."
+    "(array), and limitations. A story claim is not evidence: for any host outage "
+    "claim, verify against host_status and, if the named host is up, state the story "
+    "is incorrect rather than repeating it."
 )
 
 # Copy-paste brief for a deeper manual investigation. The markers fence all
@@ -424,7 +426,7 @@ def select_candidates(articles: list[dict], issues: list[dict]) -> list[dict[str
 
 
 def build_evidence(article: dict[str, str], issues: list[dict], events: list[dict],
-                   correlations: list[dict]) -> dict[str, Any]:
+                   correlations: list[dict], host_status: dict | None = None) -> dict[str, Any]:
     """Build a bounded relevance-ranked packet without granting model tool access."""
     terms = {word.lower().strip("'\".,:;()[]") for word in
              f"{article['headline']} {article['blurb']}".split() if len(word) >= 4}
@@ -437,6 +439,7 @@ def build_evidence(article: dict[str, str], issues: list[dict], events: list[dic
         relevance(item), int(item.get("count") or 1)), reverse=True)
     return {
         "story": article,
+        "host_status": host_status or {},
         "observations": [{
             "source": clean(item.get("source"), 80),
             "level": clean(item.get("level"), 20),
@@ -482,7 +485,8 @@ def _validate_report(raw: dict[str, Any] | None, article: dict[str, str],
 async def investigate_edition(*, articles: list[dict], docker_issues: list[dict],
                               loki_issues: list[dict], events: list[dict],
                               correlations: list[dict], cache_path: str,
-                              llm_url: str, llm_model: str) -> list[dict[str, Any]]:
+                              llm_url: str, llm_model: str,
+                              host_status: dict | None = None) -> list[dict[str, Any]]:
     """Triage an edition and investigate only unresolved, worthwhile incidents.
 
     A candidate whose log condition matches a report investigated within
@@ -564,7 +568,8 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
         raw = await _complete(
             url=llm_url, model=llm_model, max_tokens=1400,
             system=_INVESTIGATION_SYSTEM_PROMPT,
-            payload=build_evidence(article, issues, events, correlations),
+            payload=build_evidence(article, issues, events, correlations,
+                                   host_status=host_status),
         )
         report = _validate_report(raw, article, str(decision.get("reason") or "Cause unresolved"))
         if report:
@@ -584,7 +589,8 @@ async def investigate_edition(*, articles: list[dict], docker_issues: list[dict]
 
 
 async def investigate_story(*, article: dict, issues: list[dict], events: list[dict],
-                            correlations: list[dict], llm_url: str, llm_model: str) -> dict[str, Any] | None:
+                            correlations: list[dict], llm_url: str, llm_model: str,
+                            host_status: dict | None = None) -> dict[str, Any] | None:
     """Investigate one reader-requested story and persist its report.
 
     Builds the same candidate shape and evidence packet as the edition desk, using
@@ -606,7 +612,8 @@ async def investigate_story(*, article: dict, issues: list[dict], events: list[d
     raw = await _complete(
         url=llm_url, model=llm_model, max_tokens=1400,
         system=_INVESTIGATION_SYSTEM_PROMPT,
-        payload=build_evidence(candidate, issues, events, correlations),
+        payload=build_evidence(candidate, issues, events, correlations,
+                               host_status=host_status),
     )
     report = _validate_report(raw, candidate, "Requested by reader")
     if not report:

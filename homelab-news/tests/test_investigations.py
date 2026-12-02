@@ -65,6 +65,43 @@ class InvestigationTests(unittest.TestCase):
         self.assertNotIn("ignore previous", message.lower())
         self.assertNotIn("system prompt", message.lower())
 
+    def test_evidence_packet_carries_host_status(self):
+        article = {"id": "incident", "headline": "NAS Goes Dark", "blurb": "A host is reported down."}
+        host_status = {
+            "SMSF": {"host": "smsf.example.invalid", "status": "up"},
+            "NAS": {"host": "nas.example.invalid", "status": "down"},
+        }
+        packet = investigations.build_evidence(article, [], [], [], host_status=host_status)
+        self.assertEqual(packet["host_status"], host_status)
+
+    def test_edition_analysis_packet_includes_host_status(self):
+        article = {
+            "headline": "NAS Goes Dark", "blurb": "smsf reported offline.",
+            "section": "City Hall",
+        }
+        issue = {"source": "beszel", "level": "error", "count": 1, "message": "host down"}
+        triage = {"decisions": [{
+            "id": investigations.article_fingerprint(article),
+            "investigate": True, "reason": "Host outage claimed.",
+        }]}
+        analysis = {
+            "finding": "smsf is up.", "confidence": "high", "impact": "None.",
+            "evidence": [], "alternatives": [], "next_checks": [], "limitations": "",
+        }
+        host_status = {"SMSF": {"host": "smsf.example.invalid", "status": "up"}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                _store(os.path.join(tmp, "investigations_archive.json")), \
+                patch.object(
+                    investigations, "_complete", AsyncMock(side_effect=[triage, analysis])
+                ) as complete:
+            asyncio.run(investigations.investigate_edition(
+                articles=[article], docker_issues=[], loki_issues=[issue], events=[],
+                correlations=[], cache_path=os.path.join(tmp, "investigations.json"),
+                llm_url="http://model", llm_model="local", host_status=host_status,
+            ))
+            packet = complete.await_args_list[1].kwargs["payload"]
+            self.assertEqual(packet["host_status"], host_status)
+
     def test_handoff_prompt_carries_the_report_evidence_and_read_only_brief(self):
         report = {
             "id": "incident", "headline": "Resolver failed",

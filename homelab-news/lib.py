@@ -285,6 +285,12 @@ async def generate_newspaper(
         "  name and RSS when given. Do not soften it to 'approaching the memory ceiling'.\n"
         "- A host running near its memory ceiling by design is not an incident and is not a\n"
         "  MEMORY-KILL alert. Only report a kill when the alert says a process was killed.\n\n"
+        "HOST STATUS INTERPRETATION GUIDE — read before writing any outage article:\n"
+        "- HOST ALERTS are authoritative and name both the system and its DNS host.\n"
+        "- Report a host as offline, down, or missing ONLY if that host appears in a HOST DOWN line.\n"
+        "- Never substitute another machine that shares a role. The host field in the DOWN line\n"
+        "  is authoritative; a record named 'NAS' may be a legacy device, not the primary NAS.\n"
+        "- 'N/M hosts up' means every host not named in DOWN is up.\n\n"
         "Rules:\n"
         "- 'UPDATE AVAILABLE' lines are PENDING updates that have NOT been installed — nothing has\n"
         "  been upgraded, rebuilt, or refreshed yet. Write these as availability, not completed action:\n"
@@ -557,6 +563,7 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
             cache_path=INVESTIGATIONS_FILE,
             llm_url=VLLM_URL,
             llm_model=VLLM_MODEL,
+            host_status=beszel,
         )
         try:
             new_reports = persist_investigations(investigations)
