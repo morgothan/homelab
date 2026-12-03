@@ -1123,7 +1123,7 @@ services:
 ########## Mealie
 # Recipe manager with OIDC login via Authelia, no password login
   mealie:
-    image: ghcr.io/mealie-recipes/mealie:v3.31.0 #
+    image: ghcr.io/mealie-recipes/mealie:v3.32.0 #
     container_name: mealie
     restart: unless-stopped
     logging: *logging
@@ -1174,7 +1174,7 @@ services:
 ########## Homelab Monitor
 # Plain-text status page — container health, image updates, Docker + syslog analysis
   lab-monitor-docker-api:
-    image: haproxy:3.4.9-alpine
+    image: haproxy:3.5.0-alpine
     container_name: lab-monitor-docker-api
     restart: unless-stopped
     user: "65534:996"
