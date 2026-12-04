@@ -1047,7 +1047,7 @@ services:
 ########## Scraparr
 # Exports *arr app metrics (Radarr, Sonarr, etc.) to Prometheus
   scraparr:
-    image: ghcr.io/thecfu/scraparr:3.2.0
+    image: ghcr.io/thecfu/scraparr:3.2.1
     container_name: scraparr
     restart: unless-stopped
     logging: *logging
