@@ -569,6 +569,15 @@ def _fmt_duration(seconds: float) -> str:
     return " ".join(parts) if parts else "<1m"
 
 
+def _fmt_ban_length(seconds: float) -> str:
+    """Format a ban's total length: whole days as 'Nd', shorter as h/m."""
+    seconds = max(0, int(seconds))
+    days, rem = divmod(seconds, 86400)
+    if days and rem == 0:
+        return f"{days}d"
+    return _fmt_duration(seconds)
+
+
 # ── IP enrichment (geo/ASN/abuse/CTI) ────────────────────────────────────────
 
 _enrichment_task: "asyncio.Task | None" = None
@@ -996,9 +1005,14 @@ def _security_prompt_block(
             )
             top = sorted(scanner_bans, key=lambda x: x.get("hit_count", 0), reverse=True)[:5]
             for b in top:
+                if b["expires_in"] == "permanent":
+                    ban_detail = "permanent ban"
+                else:
+                    ban_detail = f"{b['ban_length']} ban, expires in {b['expires_in']}"
                 parts.append(
                     f"    {b['ip']}: {b['hit_count']} probe hits"
-                    f" ({b.get('category', 'scan')}), banned {b['blocked_for']} ago"
+                    f" ({b.get('category', 'scan')}), banned {b['blocked_for']} ago,"
+                    f" {ban_detail}"
                 )
 
         if preemptive_bans:
@@ -1071,6 +1085,7 @@ def _merge_crowdsec(bans: list[dict], cs_decisions: list[dict]) -> list[dict]:
             "expires_at":   expires_dt.strftime("%Y-%m-%d %H:%M UTC"),
             "blocked_for":  _fmt_duration((now - banned_dt).total_seconds()),
             "expires_in":   _fmt_duration(remaining),
+            "ban_length":   _fmt_ban_length(duration_total),
             "hit_count":    0,
             "paths":        [],
             "category":     _cs_scenario_to_category(d.get("scenario", "")),
@@ -1153,10 +1168,12 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
                 if permanent:
                     expires_at_str = "permanent"
                     expires_in_str = "permanent"
+                    ban_length_str = "permanent"
                 else:
                     expires    = datetime.fromtimestamp(expires_ts, tz=timezone.utc)
                     expires_at_str = expires.strftime("%Y-%m-%d %H:%M UTC")
                     expires_in_str = _fmt_duration((expires - now).total_seconds())
+                    ban_length_str = _fmt_ban_length(expires_ts - banned_ts)
 
                 result.append({
                     "ip":            ip,
@@ -1164,6 +1181,7 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
                     "expires_at":    expires_at_str,
                     "blocked_for":   _fmt_duration((now - ban_start).total_seconds()),
                     "expires_in":    expires_in_str,
+                    "ban_length":    ban_length_str,
                     "hit_count":     hit_count,
                     "paths":         paths,
                     "category":      category,
@@ -1211,6 +1229,7 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
             "expires_at":   expires.strftime("%Y-%m-%d %H:%M UTC"),
             "blocked_for":  _fmt_duration((now - ban_start).total_seconds()),
             "expires_in":   _fmt_duration((expires - now).total_seconds()),
+            "ban_length":   _fmt_ban_length(BANTIME_HOURS * 3600),
             "hit_count":    len(hits),
             "paths":        paths,
             "category":     _classify_ban(paths),

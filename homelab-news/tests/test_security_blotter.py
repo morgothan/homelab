@@ -136,6 +136,7 @@ class HelpersTests(unittest.TestCase):
         self.assertEqual(out[1]["source"], "crowdsec")
         self.assertEqual(out[1]["cs_origin"], "CAPI")
         self.assertEqual(out[1]["expires_in"], "3h 59m")
+        self.assertEqual(out[1]["ban_length"], "4h")
 
     def test_merge_crowdsec_empty_returns_same(self):
         bans = [{"ip": "1"}]
@@ -195,6 +196,35 @@ class AsnBlockTests(unittest.TestCase):
             self.assertEqual(security._suggest_asn_blocks([{"ip": "203.0.113.1"}]), [])
 
 
+class SecurityPromptBlockTests(unittest.TestCase):
+    def test_scanner_ban_reports_ban_length_and_expiry(self):
+        bans = [{
+            "ip": "203.0.113.1",
+            "hit_count": 37,
+            "category": "PHP exploit probe",
+            "blocked_for": "3w 3d 21h",
+            "ban_length": "365d",
+            "expires_in": "11mo 10d",
+        }]
+        out = security._security_prompt_block(bans, [])
+        self.assertIn(
+            "banned 3w 3d 21h ago, 365d ban, expires in 11mo 10d", out,
+        )
+
+    def test_permanent_scanner_ban_reports_permanent(self):
+        bans = [{
+            "ip": "203.0.113.2",
+            "hit_count": 1,
+            "category": "env file sweep",
+            "blocked_for": "2d",
+            "ban_length": "permanent",
+            "expires_in": "permanent",
+        }]
+        out = security._security_prompt_block(bans, [])
+        self.assertIn("banned 2d ago, permanent ban", out)
+        self.assertNotIn("expires in permanent", out)
+
+
 class CheckFail2banBansTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -248,7 +278,22 @@ class CheckFail2banBansTests(unittest.IsolatedAsyncioTestCase):
             bans, probes = await security.check_fail2ban_bans()
         self.assertEqual([b["ip"] for b in bans], ["203.0.113.7"])
         self.assertEqual(bans[0]["hit_count"], security.FAIL2BAN_MAXRETRY)
+        self.assertEqual(bans[0]["ban_length"], "1d")
         self.assertEqual([p["ip"] for p in probes], ["203.0.113.8"])
+
+    async def test_ban_length_is_total_not_elapsed(self):
+        now = int(time.time())
+        banned_at = now - 24 * 86400
+        with open(self.state, "w") as f:
+            json.dump({"banned": {
+                "203.0.113.1": {"banned_at": banned_at,
+                                "expires_at": banned_at + 365 * 86400},
+            }}, f)
+        p1, p2, p3 = self._patches()
+        with p1, p2, p3:
+            bans, _ = await security.check_fail2ban_bans()
+        self.assertEqual(bans[0]["blocked_for"], "3w 3d")
+        self.assertEqual(bans[0]["ban_length"], "365d")
 
     async def test_nothing_available_logs_and_returns_empty(self):
         p1, p2, p3 = self._patches()
