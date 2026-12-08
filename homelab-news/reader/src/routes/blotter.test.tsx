@@ -91,6 +91,11 @@ function mount() {
   return container;
 }
 
+function openCs(container: HTMLElement) {
+  const toggle = container.querySelector(".blotter-cs-toggle") as HTMLButtonElement;
+  toggle.click();
+}
+
 function ban(partial: Partial<Ban> & { ip: string }): Ban {
   return {
     banned_since: "2026-11-27T09:00:00+00:00",
@@ -148,6 +153,27 @@ function blotter(cs: Ban[], csTotal: number): BlotterResponse {
 }
 
 describe("BlotterPage", () => {
+  it("collapses the CrowdSec list and mounts its sentinel only when opened", async () => {
+    installObserver();
+    stubFetch(blotter([CS1, CS2], 4));
+    const container = mount();
+    await settle();
+
+    const toggle = container.querySelector(".blotter-cs-toggle") as HTMLButtonElement;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("4 active · 4h");
+    expect(container.querySelector(".blotter-cs .ban-row")).toBeNull();
+    expect(container.querySelector(".feed-sentinel")).toBeNull();
+
+    toggle.click();
+    await settle();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".blotter-cs-scroll")).not.toBeNull();
+    expect([...container.querySelectorAll(".blotter-cs .ban-row")]).toHaveLength(2);
+    expect(container.querySelector(".blotter-cs-scroll .feed-sentinel")).not.toBeNull();
+  });
+
   it("fetches the first page and renders CF and CS rows with the active total", async () => {
     installObserver();
     const fetch = stubFetch(blotter([CS1, CS2], 4));
@@ -159,6 +185,9 @@ describe("BlotterPage", () => {
 
     expect(container.querySelector(".blotter-summary")!.textContent)
       .toBe("5 active bans · 1 cf-fail2ban · 4 CrowdSec");
+
+    openCs(container);
+    await settle();
 
     const cfRows = [...container.querySelectorAll(".blotter-cf .ban-row")];
     expect(cfRows).toHaveLength(1);
@@ -182,6 +211,8 @@ describe("BlotterPage", () => {
     const container = mount();
     await settle();
 
+    openCs(container);
+    await settle();
     latestObserver().fire(true);
     await settle();
 
@@ -204,6 +235,8 @@ describe("BlotterPage", () => {
     const container = mount();
     await settle();
 
+    openCs(container);
+    await settle();
     latestObserver().fire(true);
     await settle();
 
@@ -222,6 +255,8 @@ describe("BlotterPage", () => {
       blotter([CS1, CS2], 6),
     );
     const container = mount();
+    await settle();
+    openCs(container);
     await settle();
     latestObserver().fire(true);
     await settle();
@@ -265,6 +300,8 @@ describe("BlotterPage", () => {
     const container = mount();
     await settle();
 
+    openCs(container);
+    await settle();
     const observer = latestObserver();
     observer.fire(true);
     await settle();
@@ -299,6 +336,8 @@ describe("BlotterPage", () => {
     const container = mount();
     await settle();
 
+    openCs(container);
+    await settle();
     latestObserver().fire(true);
     await settle();
     expect(calls).toBe(2);

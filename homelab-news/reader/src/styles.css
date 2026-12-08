@@ -1239,6 +1239,47 @@ button:focus-visible {
   color: var(--ok);
 }
 
+.blotter-cs-head {
+  align-items: center;
+}
+
+.blotter-cs-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.blotter-cs-toggle-action {
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.blotter-cs-toggle:hover .blotter-cs-toggle-action {
+  text-decoration: underline;
+}
+
+.blotter-cs-scroll {
+  max-height: 58vh;
+  margin-top: 4px;
+  padding-right: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--rule);
+}
+
 .blotter-cs-error {
   margin: 0;
   padding: 8px 0;

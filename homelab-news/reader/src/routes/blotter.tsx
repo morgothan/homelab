@@ -34,6 +34,7 @@ export default function BlotterPage() {
   const [csLoading, setCsLoading] = createSignal(false);
   const [csError, setCsError] = createSignal<string | null>(null);
   const [intel, setIntel] = createSignal<Record<string, Intel>>({});
+  const [csOpen, setCsOpen] = createSignal(false);
   let inFlight: AbortController | undefined;
 
   /** First load and every total change resync page one; same-total polls keep loaded rows. */
@@ -139,36 +140,53 @@ export default function BlotterPage() {
             </section>
 
             <section class="blotter-section blotter-cs" aria-labelledby="blotter-cs-title">
-              <header class="blotter-section-head">
+              <header class="blotter-section-head blotter-cs-head">
                 <h2 class="blotter-section-title" id="blotter-cs-title">
                   CrowdSec Bans
                 </h2>
-                <span class="blotter-section-meta">{`${activeCs()} active · 4h`}</span>
+                <Show when={activeCs() > 0}>
+                  <button
+                    type="button"
+                    class="blotter-cs-toggle"
+                    aria-expanded={csOpen() ? "true" : "false"}
+                    aria-controls="blotter-cs-body"
+                    onClick={() => setCsOpen((open) => !open)}
+                  >
+                    <span class="blotter-section-meta">{`${activeCs()} active · 4h`}</span>
+                    <span class="blotter-cs-toggle-action">
+                      {csOpen() ? "Hide list" : "Show list"}
+                    </span>
+                  </button>
+                </Show>
               </header>
               <Show
-                when={csRows().length > 0}
+                when={activeCs() > 0}
                 fallback={<p class="blotter-empty">✓ No active CrowdSec bans.</p>}
               >
-                <For each={csRows()}>
-                  {(ban) => <BanRow ban={ban} intel={intel()[ban.ip]} />}
-                </For>
-              </Show>
-              <Show when={csError()}>
-                {(message) => (
-                  <div class="blotter-cs-error" role="alert">
-                    <p>{`Could not load more CrowdSec bans: ${message()}`}</p>
-                    <button class="blotter-retry" onClick={() => void loadMore()}>
-                      Try again
-                    </button>
+                <Show when={csOpen()}>
+                  <div class="blotter-cs-scroll" id="blotter-cs-body">
+                    <For each={csRows()}>
+                      {(ban) => <BanRow ban={ban} intel={intel()[ban.ip]} />}
+                    </For>
+                    <Show when={csError()}>
+                      {(message) => (
+                        <div class="blotter-cs-error" role="alert">
+                          <p>{`Could not load more CrowdSec bans: ${message()}`}</p>
+                          <button class="blotter-retry" onClick={() => void loadMore()}>
+                            Try again
+                          </button>
+                        </div>
+                      )}
+                    </Show>
+                    <Show when={csError() === null && csOffset() < activeCs()}>
+                      <Sentinel
+                        onVisible={() => void loadMore()}
+                        disabled={() => csLoading() || csError() !== null}
+                        label="Loading more CrowdSec bans…"
+                      />
+                    </Show>
                   </div>
-                )}
-              </Show>
-              <Show when={csError() === null && csOffset() < activeCs()}>
-                <Sentinel
-                  onVisible={() => void loadMore()}
-                  disabled={() => csLoading() || csError() !== null}
-                  label="Loading more CrowdSec bans…"
-                />
+                </Show>
               </Show>
             </section>
 
