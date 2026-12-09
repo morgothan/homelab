@@ -157,6 +157,20 @@ class OnDemandTestCase(unittest.TestCase):
         return asyncio.run(scenario())
 
 
+class StoryFieldTests(unittest.TestCase):
+    def test_story_includes_image_fields_when_present(self):
+        story = reader_on_demand._story({
+            **ARTICLE,
+            "image": "/images/charts/2026-11-27-blocked-requests.svg",
+            "image_alt": "Blocked requests (403) per hour",
+        })
+        self.assertEqual(story["image"], "/images/charts/2026-11-27-blocked-requests.svg")
+        self.assertEqual(story["image_alt"], "Blocked requests (403) per hour")
+
+    def test_story_omits_image_fields_when_absent(self):
+        self.assertEqual(reader_on_demand._story(ARTICLE), ARTICLE)
+
+
 class StartTests(OnDemandTestCase):
     def test_eligible_story_schedules_one_investigation_and_reports_completion(self):
         self._write_live()

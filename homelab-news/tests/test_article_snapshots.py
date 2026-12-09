@@ -140,6 +140,20 @@ class FindTests(ArticleSnapshotsTestCase):
         self.assertEqual(found, {"headline": "Found Story", "blurb": "Found blurb",
                                  "section": "Public Works"})
 
+    def test_find_returns_story_image_fields_when_remembered(self):
+        article = _projected({
+            **_article("Chart Story", "Chart blurb", "Weather"),
+            "image": "/images/charts/2026-11-27-ups-load.svg",
+            "image_alt": "UPS load (%), last 24 hours",
+        })
+        article_snapshots.remember([_edition("2026-11-27", lead=article)])
+
+        found = article_snapshots.find(article["article_id"], "2026-11-27")
+
+        self.assertEqual(found["image"], "/images/charts/2026-11-27-ups-load.svg")
+        self.assertEqual(found["image_alt"], "UPS load (%), last 24 hours")
+        self.assertEqual(found["headline"], "Chart Story")
+
     def test_find_rejects_a_date_mismatch(self):
         article = _projected(_article("Yesterday Story"))
         article_snapshots.remember([_edition("2026-11-26", lead=article)])

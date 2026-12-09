@@ -209,6 +209,19 @@ export function InvestigatePage(props: { articleId: string; date: string }) {
           </Show>
         </header>
 
+        <Show when={story()?.image}>
+          <figure class="article-figure investigate-figure">
+            <img
+              src={story()!.image!}
+              alt={story()!.image_alt ?? story()!.headline}
+              loading="lazy"
+              onError={(event) => {
+                (event.currentTarget.parentElement as HTMLElement).hidden = true;
+              }}
+            />
+          </figure>
+        </Show>
+
         <Show when={phase() === "starting"}>
           <p class="investigate-loading">Opening the investigation request…</p>
         </Show>

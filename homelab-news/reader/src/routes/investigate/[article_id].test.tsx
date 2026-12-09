@@ -136,6 +136,46 @@ describe("InvestigatePage", () => {
     expect(handoff.querySelector(".investigation-handoff-copy")!.textContent).toBe("Copy prompt");
   });
 
+  it("shows the story image between the deck and the investigation details", async () => {
+    const story = {
+      ...STORY,
+      image: "/images/charts/2026-11-27-blocked-requests.svg",
+      image_alt: "Blocked requests (403) per hour",
+    };
+    const fetch = vi.fn(async (_input: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? jsonResponse({ status: "running", story })
+        : jsonResponse({ status: "complete", report: REPORT }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const container = mount(ARTICLE_ID, DATE);
+    await settle();
+
+    const figure = container.querySelector(".investigate-figure");
+    expect(figure).not.toBeNull();
+    const img = figure!.querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(story.image);
+    expect(img.getAttribute("alt")).toBe(story.image_alt);
+    expect(img.getAttribute("loading")).toBe("lazy");
+    // The image sits after the deck and before the investigation report.
+    const deck = container.querySelector(".page-deck")!;
+    expect(deck.compareDocumentPosition(figure!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders no image figure when the story has none", async () => {
+    const fetch = vi.fn(async (_input: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? jsonResponse({ status: "running", story: STORY })
+        : jsonResponse({ status: "complete", report: REPORT }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const container = mount(ARTICLE_ID, DATE);
+    await settle();
+
+    expect(container.querySelector(".page-title")!.textContent).toBe(STORY.headline);
+    expect(container.querySelector(".investigate-figure")).toBeNull();
+  });
+
   it("polls queued work until it starts running", async () => {
     let polls = 0;
     const fetch = vi.fn(async (_input: string, init?: RequestInit) => {

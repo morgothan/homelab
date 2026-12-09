@@ -54,11 +54,18 @@ _semaphore_loop: asyncio.AbstractEventLoop | None = None
 
 def _story(article: dict) -> dict[str, str]:
     """Whitelist the reader-facing story fields shared by start and status."""
-    return {
+    story = {
         "headline": clean(article.get("headline"), 200),
         "blurb": clean(article.get("blurb"), 600),
         "section": clean(article.get("section"), 50),
     }
+    image = clean(article.get("image"), 300)
+    if image:
+        story["image"] = image
+        image_alt = clean(article.get("image_alt"), 200)
+        if image_alt:
+            story["image_alt"] = image_alt
+    return story
 
 
 def _record_issues(record: dict) -> list[dict]:

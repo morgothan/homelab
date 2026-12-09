@@ -18,6 +18,8 @@ from config import ARTICLE_SNAPSHOTS_FILE
 
 MAX_SNAPSHOTS = 500
 _FIELDS = ("headline", "blurb", "section")
+# Optional story-image fields; absent snapshots stay valid.
+_OPTIONAL_FIELDS = ("image", "image_alt")
 
 _lock = threading.Lock()
 # Known article ids per snapshot file, so repeat page loads skip the file read.
@@ -80,6 +82,10 @@ def remember(editions: list[dict]) -> None:
                 "section": str(article.get("section") or ""),
                 "captured_at": captured_at,
             }
+            for field in _OPTIONAL_FIELDS:
+                value = article.get(field)
+                if isinstance(value, str) and value:
+                    entries[article_id][field] = value[:300]
             stored.add(article_id)
             changed = True
         if changed:
@@ -93,8 +99,13 @@ def remember(editions: list[dict]) -> None:
 
 
 def find(article_id: str, date: str) -> dict | None:
-    """Return ``{headline, blurb, section}`` for ARTICLE_ID on DATE, else None."""
+    """Return a story's reader-facing fields for ARTICLE_ID on DATE, else None."""
     entry = _load().get(article_id)
     if not isinstance(entry, dict) or entry.get("date") != date:
         return None
-    return {field: entry.get(field) for field in _FIELDS}
+    found = {field: entry.get(field) for field in _FIELDS}
+    for field in _OPTIONAL_FIELDS:
+        value = entry.get(field)
+        if isinstance(value, str) and value:
+            found[field] = value
+    return found

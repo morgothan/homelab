@@ -323,6 +323,9 @@ export interface InvestigationStory {
   headline: string;
   blurb: string;
   section: string;
+  /** Optional story image served from /images; absent when the story has none. */
+  image?: string;
+  image_alt?: string;
 }
 
 /** Reply to a start request: a cached/complete report, queued work, or a refusal. */

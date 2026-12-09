@@ -226,6 +226,14 @@ button:focus-visible {
   color: var(--ink);
 }
 
+.investigate-figure {
+  margin: 16px 0 0;
+}
+
+.investigate-figure img {
+  max-height: 460px;
+}
+
 .page-lead,
 .page-404 {
   border-top: 1px solid var(--rule-strong);
