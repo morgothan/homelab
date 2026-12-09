@@ -34,6 +34,12 @@ purpose.
   (current, wire, blotter, entertainment, trends, services, investigations).
   Both mount under `/api/reader`. `reader_common.py` holds the helpers they share
   (redacted JSON loads, paging clamps, cache headers).
+- `posters.py` attaches a cached Jellyfin poster to the library-additions card.
+  A failed lookup or download leaves the card text-only; posters are reused
+  across cycles by Jellyfin item id.
+- `charts.py` attaches a self-contained SVG chart of the last 24 hours of a
+  metric to the story about it. Charts are redrawn every cycle and a failed
+  query or write only leaves that story image-less.
 - `reader/` is the solid-js client. It is built separately by Vite, never imported
   by Python, and its generated `dist` and `node_modules` stay out of git and the
   Python image.
