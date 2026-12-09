@@ -39,6 +39,7 @@ from llm import (
     _sanitize_for_llm,
 )
 from media import fetch_recent_media, merge_library_additions
+from posters import attach_poster
 from security import (
     check_docker_logs, check_fail2ban_bans, check_loki, LokiCollection,
     _label_sip_phone_prefix, _suggest_asn_blocks, _security_prompt_block,
@@ -558,6 +559,8 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
         generation_status = "stale"
         generation_error = "LLM generation unavailable"
         log.warning("News generation unavailable; preserving previous edition in %s", target_file)
+
+    await attach_poster(articles, media_events)
 
     investigations = existing.get("investigations") or []
     if getattr(features, "investigations", True) and newspaper:
