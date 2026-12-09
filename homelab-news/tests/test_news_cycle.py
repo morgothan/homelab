@@ -382,6 +382,77 @@ class NewsCyclePersistenceTests(unittest.TestCase):
         self.assertEqual(lib._edition_key(since, lib.TODAY_FILE), "2026-12-08")
         self.assertEqual(lib._edition_key(since, "/data/rolling.json"), "rolling")
 
+    def _run_image_cycle(self, generated, *, today=True, prometheus=True):
+        """Run a cycle with stub producers; return (saved edition, poster mock, chart mock)."""
+        events = [{"subject": "Movie (2026)", "media": {"mediaType": "movie"}}]
+        card = {"headline": "1 New Library Addition", "blurb": "",
+                "section": "Arts & Entertainment", "source": "seerr-library-additions"}
+
+        async def add_poster(articles, media_events):
+            next(a for a in articles if a.get("source") == card["source"])["image"] = "/images/p.jpg"
+
+        async def add_chart(articles, edition):
+            articles[0]["image"] = f"/images/{edition}.svg"
+
+        poster, chart = AsyncMock(side_effect=add_poster), AsyncMock(side_effect=add_chart)
+        features = SimpleNamespace(**{**{name: False for name in (
+            "loki", "docker", "security", "backups", "host_monitoring", "updates",
+            "trend_intelligence", "investigations")}, "media": True, "prometheus": prometheus})
+        settings = SimpleNamespace(features=features, public_dict=lambda: {})
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "edition.json")
+            with open(target, "w") as f:
+                json.dump({"newspaper": [{"headline": "Existing", "blurb": "", "section": "Weather",
+                                          "image": "/images/old.svg"}]}, f)
+            with (
+                patch.multiple(
+                    lib, APP_SETTINGS=settings, attach_poster=poster, attach_charts=chart,
+                    TODAY_FILE=target if today else target + ".today",
+                    UPDATES_FILE=target + ".updates",
+                    UPDATE_DETECTION_STATE_FILE=target + ".state",
+                    check_prometheus=AsyncMock(return_value={}),
+                    check_jellystat=AsyncMock(return_value={}),
+                    fetch_recent_media=AsyncMock(return_value=events),
+                    merge_library_additions=lambda articles, _events: [*articles, dict(card)],
+                    get_container_status_async=AsyncMock(return_value=([], [], 0)),
+                    llm_analysis=AsyncMock(return_value=None),
+                    hindsight_targeted_recall=AsyncMock(return_value=""),
+                    generate_newspaper=AsyncMock(return_value=generated),
+                ),
+                patch.object(config, "NEWSROOM_DB", target + ".db"),
+                patch.object(config, "EVENT_LEDGER_FILE", target + ".events"),
+            ):
+                # 23:50 ET on Dec 8, so the edition date differs from the UTC date.
+                asyncio.run(lib.run_news_cycle(
+                    datetime(2026, 12, 9, 4, 50, tzinfo=timezone.utc), target))
+            with open(target) as f:
+                result = json.load(f)
+        if poster.await_args:
+            self.assertEqual(poster.await_args.args[1], events)
+        return result, poster, chart
+
+    def test_new_edition_is_saved_with_its_poster_and_charts(self):
+        for today, edition in ((True, "2026-12-08"), (False, "rolling")):
+            with self.subTest(edition):
+                result, poster, chart = self._run_image_cycle(
+                    [{"headline": "Fresh", "blurb": "", "section": "Weather"}], today=today)
+                self.assertEqual([a.get("image") for a in result["newspaper"]],
+                                 [f"/images/{edition}.svg", "/images/p.jpg"])
+                poster.assert_awaited_once()
+                chart.assert_awaited_once()
+
+    def test_preserved_edition_gets_a_poster_but_keeps_its_charts(self):
+        result, _, chart = self._run_image_cycle(None)
+        self.assertEqual([a.get("image") for a in result["newspaper"]],
+                         ["/images/old.svg", "/images/p.jpg"])
+        chart.assert_not_awaited()
+
+    def test_disabled_prometheus_draws_no_charts(self):
+        _, poster, chart = self._run_image_cycle(
+            [{"headline": "Fresh", "blurb": "", "section": "Weather"}], prometheus=False)
+        poster.assert_awaited_once()
+        chart.assert_not_awaited()
+
     def test_oom_events_are_passed_to_newspaper(self):
         oom = {
             "alerts": ["KERNEL OOM KILL: node-a.example.invalid:9100 — 1 process(es) killed"],

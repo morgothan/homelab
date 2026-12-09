@@ -24,22 +24,24 @@ log = logging.getLogger(__name__)
 RANGE_SECONDS = 24 * 60 * 60
 RANGE_STEP = 600
 
-# (slug, title, match kind, match value, PromQL).  Processed in this order; each
-# chart attaches to at most one story.  Headline rules are whole-word regexes.
+# (slug, title, section or None for any, headline regex, PromQL).  Processed in this
+# order; each chart attaches to at most one story.  The DNS and blocked-request rules
+# are narrow because exporter failures, logout errors and Authelia timeouts share
+# their keywords or section.
 CHARTS = (
     ("ups-load", "UPS load (%), last 24 hours",
-     "headline", r"\bups\b", "nut_load * 100"),
+     None, r"\bups\b", "nut_load * 100"),
     ("dns-queries", "DNS queries per second, last 24 hours",
-     "headline", r"\b(adguard|dns)\b",
+     None, r"\badguard\b.*\d.*\bqueries\b",
      "sum(max_over_time(clamp_min(deriv(adguard_queries[5m]), 0)[15m:1m]))"),
     ("blocked-requests", "Blocked requests (403) per hour, last 24 hours",
-     "section", "Public Safety",
+     "Public Safety", r"\b(scanners?|bots?|prob(e|es|ed|ing))\b",
      'sum(increase(traefik_entrypoint_requests_total{code="403"}[1h]))'),
     ("tensorfold-tokens", "TensorFold tokens generated per second, last 24 hours",
-     "headline", r"\b(tensorfold|tp2|deepseek|vllm)\b",
+     None, r"\b(tensorfold|tp2|deepseek|vllm)\b",
      "sum(rate(tensorfold:generation_tokens_total[10m]))"),
     ("traefik-requests", "Traefik requests per second, last 24 hours",
-     "headline", r"\b(traefik|cloudflared|cloudflare tunnel)\b",
+     None, r"\b(traefik|cloudflared|cloudflare tunnel)\b",
      "sum(rate(traefik_entrypoint_requests_total[10m]))"),
 )
 
@@ -152,21 +154,20 @@ async def fetch_range(query: str) -> list[tuple[float, float]] | None:
         return None
 
 
-def _matches(article: dict, kind: str, rule: str) -> bool:
-    """Return True when ARTICLE satisfies the chart's match RULE."""
-    if kind == "section":
-        return str(article.get("section") or "").casefold() == rule.casefold()
-    headline = str(article.get("headline") or "")
-    return re.search(rule, headline, re.IGNORECASE) is not None
+def _matches(article: dict, section: str | None, rule: str) -> bool:
+    """Return True when ARTICLE is in SECTION (if given) and its headline matches RULE."""
+    if section and str(article.get("section") or "").casefold() != section.casefold():
+        return False
+    return re.search(rule, str(article.get("headline") or ""), re.IGNORECASE) is not None
 
 
 async def attach_charts(articles: list[dict], edition: str) -> None:
     """Attach each chart to the first matching story that has no image yet."""
-    for slug, title, kind, rule, query in CHARTS:
+    for slug, title, section, rule, query in CHARTS:
         try:
             article = next(
                 (a for a in articles
-                 if not a.get("image") and _matches(a, kind, rule)),
+                 if not a.get("image") and _matches(a, section, rule)),
                 None)
             if article is None:
                 continue

@@ -31,6 +31,17 @@ class LineChartTests(unittest.TestCase):
         for expected in ("Load <%>", "67", "44"):
             self.assertIn(expected, text)
 
+    def test_higher_values_are_drawn_higher(self):
+        root = ET.fromstring(charts.line_chart(POINTS, title="x"))
+        coords = [tuple(map(float, pair.split(",")))
+                  for pair in root.find(f".//{SVG}polyline").get("points").split()]
+        xs, ys = zip(*coords)
+        self.assertEqual(list(xs), sorted(xs))
+        self.assertLess(ys[1], ys[2])  # SVG y grows downward: 67 is above 45 is above 44
+        self.assertLess(ys[2], ys[0])
+        labels = {node.text: float(node.get("y")) for node in root.iter(f"{SVG}text")}
+        self.assertLess(labels["67"], labels["44"])
+
     def test_flat_series_labels_one_value(self):
         svg = charts.line_chart([(0.0, 45.0), (600.0, 45.0)], title="Flat")
         self.assertEqual(svg.count(">45<"), 1)
@@ -52,6 +63,20 @@ class FetchRangeTests(unittest.TestCase):
             transport=httpx.MockTransport(lambda request: response), **kw)
         with patch.object(charts.httpx, "AsyncClient", client):
             return asyncio.run(charts.fetch_range("up"))
+
+    def test_requests_the_query_over_the_last_24_hours(self):
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            return httpx.Response(200, json={"data": {"result": []}})
+        client = lambda **kw: REAL_CLIENT(transport=httpx.MockTransport(handle), **kw)
+        with patch.object(charts.httpx, "AsyncClient", client), \
+                patch.object(charts.time, "time", return_value=1_000_000.0):
+            asyncio.run(charts.fetch_range("nut_load * 100"))
+        self.assertEqual(requests[0].url.path, "/api/v1/query_range")
+        self.assertEqual(dict(requests[0].url.params), {
+            "query": "nut_load * 100", "start": "913600", "end": "1000000", "step": "600"})
 
     def test_parses_values_and_drops_non_finite(self):
         body = {"data": {"result": [{"values": [[1, "2"], [2, "NaN"], [3, "+Inf"], [4, "5"]]}]}}
@@ -84,20 +109,29 @@ class AttachChartsTests(unittest.TestCase):
         articles = [_story("GeoBlock API Times Out on Traefik", "Public Works"),
                     _story("Wi-Fi Auth Deferrals Hit Three APs", "Weather"),
                     _story("UPS Steady at 100% Battery", "Weather"),
+                    _story("Proxmox and DNS Hosts Report Logout Errors"),
+                    _story("AdGuard Exporters Fail Query Stats Pulls on Both DNS Hosts"),
                     _story("AdGuard Tops 84.8M Queries", "Public Works"),
+                    _story("Authelia Logs 58 Request Timeouts", "Public Safety"),
+                    _story("Port Scanner Update Pending"),
                     _story("Scanner Blocked After 23 Probes", "Public Safety"),
                     _story("Second Scanner Blocked", "Public Safety"),
                     _story("PyTorch Image Pending on Both TP2 Lanes"),
                     _story("Cloudflare Tunnel Drops Two Requests", "Public Works")]
-        self._attach(articles)
+        fetch = self._attach(articles)
         self.assertEqual([a.get("image") for a in articles], [
             "/images/charts/2026-12-09-traefik-requests.svg", None,
             "/images/charts/2026-12-09-ups-load.svg",
-            "/images/charts/2026-12-09-dns-queries.svg",
+            None, None, "/images/charts/2026-12-09-dns-queries.svg", None, None,
             "/images/charts/2026-12-09-blocked-requests.svg", None,
             "/images/charts/2026-12-09-tensorfold-tokens.svg", None])
         self.assertEqual(articles[2]["image_alt"], "UPS load (%), last 24 hours")
         self.assertEqual(len(os.listdir(os.path.join(self.dir, "charts"))), 5)
+        # Each file plots its own metric, in table order.
+        for call, metric in zip(fetch.await_args_list, (
+                "nut_load", "adguard_queries", 'code="403"', "tensorfold:generation_tokens_total",
+                "sum(rate(traefik_entrypoint_requests_total[10m]))"), strict=True):
+            self.assertIn(metric, call.args[0])
 
     def test_matches_whole_words_only(self):
         articles = [_story("Groups Reorganized; Backups Current"), _story("dnsmasq Restarted")]
@@ -117,6 +151,18 @@ class AttachChartsTests(unittest.TestCase):
             articles = [_story("UPS Steady")]
             self._attach(articles, **fetch)
             self.assertNotIn("image", articles[0])
+
+    def test_one_failed_chart_does_not_stop_the_others(self):
+        articles = [_story("UPS Steady"), _story("Traefik Restarted")]
+        self._attach(articles, side_effect=[RuntimeError("boom"), POINTS])
+        self.assertNotIn("image", articles[0])
+        self.assertIn("image", articles[1])
+
+    def test_failed_save_leaves_the_story_alone(self):
+        articles = [_story("UPS Steady")]
+        with patch.object(charts, "save_bytes", return_value=False):
+            self._attach(articles)
+        self.assertNotIn("image", articles[0])
 
 
 if __name__ == "__main__":
