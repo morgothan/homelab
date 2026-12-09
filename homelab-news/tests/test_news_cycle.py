@@ -364,6 +364,7 @@ class NewsCyclePersistenceTests(unittest.TestCase):
             "llm_analysis": AsyncMock(return_value=None),
             "hindsight_targeted_recall": AsyncMock(return_value=""),
             "generate_newspaper": generate,
+            "attach_charts": AsyncMock(),
         }
         with (
             patch.multiple(lib, **checks),
@@ -374,6 +375,12 @@ class NewsCyclePersistenceTests(unittest.TestCase):
         ):
             asyncio.run(lib.run_news_cycle(datetime.now(timezone.utc), target_file))
         return generate
+
+    def test_edition_key_follows_the_edition_not_the_clock(self):
+        # 23:50 ET on Dec 8 is already Dec 9 in UTC, and the build may finish on Dec 9 ET.
+        since = datetime(2026, 12, 9, 4, 50, tzinfo=timezone.utc)
+        self.assertEqual(lib._edition_key(since, lib.TODAY_FILE), "2026-12-08")
+        self.assertEqual(lib._edition_key(since, "/data/rolling.json"), "rolling")
 
     def test_oom_events_are_passed_to_newspaper(self):
         oom = {

@@ -17,6 +17,7 @@ import sqlite3
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -29,6 +30,7 @@ from homelab_news.configuration import APP_SETTINGS
 from homelab_news.newsroom.coverage import build_operational_alerts_article, select_news_issues
 from storage import load_json, save_json
 
+from charts import attach_charts
 from containers import get_container_status_async
 from hindsight import hindsight_recall, hindsight_targeted_recall
 from homelab_news.collectors.monitoring import (
@@ -408,6 +410,20 @@ async def generate_periodic_summary(
 
 # ── Shared news-cycle worker ─────────────────────────────────────────────────
 
+_EDITION_TZ = ZoneInfo("America/New_York")
+
+
+def _edition_key(since: datetime, target_file: str) -> str:
+    """Return the edition's file key: its local date for today, else rolling.
+
+    Archived ``today`` editions may be built after midnight, so the key follows
+    the edition's start (SINCE), not the build clock.
+    """
+    if target_file != TODAY_FILE:
+        return "rolling"
+    return since.astimezone(_EDITION_TZ).strftime("%Y-%m-%d")
+
+
 async def run_news_cycle(since: datetime, target_file: str) -> None:
     """Gather data, two-phase save (preserve existing newspaper), then run LLM.
 
@@ -561,6 +577,8 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
         log.warning("News generation unavailable; preserving previous edition in %s", target_file)
 
     await attach_poster(articles, media_events)
+    if newspaper and features.prometheus:
+        await attach_charts(articles, _edition_key(since, target_file))
 
     investigations = existing.get("investigations") or []
     if getattr(features, "investigations", True) and newspaper:
