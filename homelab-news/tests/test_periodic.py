@@ -18,8 +18,8 @@ from lib import _ban_summary, build_period_digest  # noqa: E402
 ARTICLES = [{"headline": "Lead Story", "blurb": "Body", "section": "Public Works"}]
 
 
-def _ban(ip, category="scan", hits=1):
-    return {"ip": ip, "category": category, "hit_count": hits}
+def _ban(ip, category="scan", hits=1, fresh=True):
+    return {"ip": ip, "category": category, "hit_count": hits, "fresh": fresh}
 
 
 def _legacy_unique(bans):
@@ -63,6 +63,31 @@ class BuildPeriodDigestWeeklyTests(unittest.TestCase):
             list(record),
             ["week_start", "period", "built_at", "articles", "ban_summary"],
         )
+
+    def test_weekly_summary_prefers_fresh_over_older_same_ip(self):
+        ban_records = [
+            _ban("203.0.113.1", "PHP exploit probe", 37, fresh=False),
+            _ban("203.0.113.1", "PHP exploit probe", 2, fresh=True),
+        ]
+        result = build_period_digest(
+            scope="week", key="2026-05-11", period="2026-05-11 to 2026-05-17",
+            articles=ARTICLES, ban_records=ban_records,
+            container=[], max_entries=16, built_at="2026-05-18T00:00:00+00:00",
+        )
+        summary = " ".join(result[0]["ban_summary"])
+        self.assertIn("203.0.113.1", summary)
+        self.assertIn("\xd72", summary)
+        self.assertIn("1 new ban", summary)
+
+    def test_ban_summary_only_counts_new_bans(self):
+        summary = _ban_summary([
+            {"ip": "203.0.113.1", "category": "PHP exploit probe", "hit_count": 37, "fresh": False},
+            {"ip": "203.0.113.2", "category": "env file sweep", "hit_count": 2, "fresh": True},
+        ])
+        text = " ".join(summary)
+        self.assertIn("1 new ban", summary)
+        self.assertNotIn("203.0.113.1", text)
+        self.assertIn("203.0.113.2", text)
 
     def test_weekly_empty_ban_list_gives_empty_summary(self):
         result = build_period_digest(

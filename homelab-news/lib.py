@@ -64,20 +64,24 @@ def _fmt_section(data: Optional[dict], alerts_hdr: str, info_hdr: Optional[str] 
 
 
 def _ban_summary(bans: list[dict]) -> list[str]:
-    """Summarise a ban list into compact strings for LLM context.
+    """Summarise a period's new bans into compact strings for LLM context.
+
+    Only bans marked fresh (started in the last 24h) are newsworthy; older
+    still-active bans are ongoing background and are omitted.
 
     Returns a list of strings like:
-      ["22 IPs banned", "top attackers: 185.177.72.17 (env file sweep ×1162),
-       185.177.72.38 (env file sweep ×1162), ...", "categories: env file sweep×18,
+      ["22 new bans", "top attackers: 203.0.113.17 (env file sweep ×1162),
+       203.0.113.38 (env file sweep ×1162), ...", "categories: env file sweep×18,
        PHP exploit probe×2, git exposure scan×1, ..."]
     """
-    if not bans:
+    fresh = [b for b in bans if b.get("fresh", True)]
+    if not fresh:
         return []
     cat_counts: dict[str, int] = defaultdict(int)
-    for b in bans:
+    for b in fresh:
         cat_counts[b.get("category", "unknown")] += 1
 
-    top = sorted(bans, key=lambda x: x.get("hit_count", 0), reverse=True)[:10]
+    top = sorted(fresh, key=lambda x: x.get("hit_count", 0), reverse=True)[:10]
     top_str = ", ".join(
         f"{b['ip']} ({b.get('category', 'scan')} \xd7{b.get('hit_count', 0)})"
         for b in top
@@ -86,10 +90,10 @@ def _ban_summary(bans: list[dict]) -> list[str]:
         f"{cat}\xd7{n}"
         for cat, n in sorted(cat_counts.items(), key=lambda x: -x[1])
     )
-    parts = [f"{len(bans)} IPs banned"]
+    parts = [f"{len(fresh)} new ban{'s' if len(fresh) != 1 else ''}"]
     if top_str:
         parts.append(f"top attackers: {top_str}")
-    if len(bans) > 1:
+    if len(fresh) > 1:
         parts.append(f"categories: {cat_str}")
     return parts
 
@@ -136,7 +140,8 @@ def build_period_digest(
     if scope == "week":
         all_bans: list[dict] = []
         seen_ips: set[str] = set()
-        for b in ban_records:
+        # A later fresh re-ban must not be shadowed by an older stale record.
+        for b in (b for b in ban_records if b.get("fresh", True)):
             if b["ip"] not in seen_ips:
                 all_bans.append(b)
                 seen_ips.add(b["ip"])
@@ -301,6 +306,8 @@ async def generate_newspaper(
         "- 'banned N ago' is elapsed time since the block began, NOT the ban length. Ban lines\n"
         "  also state the length and remaining time — quote those (e.g. '365d ban, 11mo left'),\n"
         "  never derive a ban duration from the elapsed time.\n"
+        "- Only bans listed as newly blocked in the last 24h are news. ONGOING BANS are older\n"
+        "  blocks still active — mention at most their count, never an IP or a new attack.\n"
         "- Headline: punchy, specific, real-newspaper style. Name the attack type and scale.\n"
         "  Good: 'Scanner Sweeps 56 .env Paths, Earns 24h Cloudflare Block'\n"
         "  Bad: 'System Experiencing Authentication Failures'\n"

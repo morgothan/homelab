@@ -820,6 +820,7 @@ FAIL2BAN_ALLOWLIST = [
 ]
 
 BANTIME_HOURS       = 24    # must match traefik/configs/middlewares-fail2ban.yml bantime
+NEW_BAN_WINDOW_HOURS = 24   # bans older than this are ongoing context, not news
 FINDTIME_MINUTES    = 10    # must match fail2ban findtime
 FAIL2BAN_MAXRETRY   = 10    # must match fail2ban maxretry
 ACCESS_LOG_TAIL_MB  = 60    # bytes to read from end of access log (~26h of traffic)
@@ -974,11 +975,29 @@ def _security_prompt_block(
             b for b in bans
             if b.get("source") == "crowdsec" and b.get("cs_origin", "") not in _CS_LOCAL_ORIGINS
         ]
+        fresh_bans    = [b for b in local_bans if b.get("fresh", True)]
+        ongoing_bans  = [b for b in local_bans if not b.get("fresh", True)]
 
-        auth_bans    = [b for b in local_bans if b.get("category") == "credential stuffing"]
-        scanner_bans = [b for b in local_bans if b.get("category") != "credential stuffing"]
+        auth_bans    = [b for b in fresh_bans if b.get("category") == "credential stuffing"]
+        scanner_bans = [b for b in fresh_bans if b.get("category") != "credential stuffing"]
 
-        parts.append(f"SECURITY — {len(local_bans)} IPs actively blocked (attacked this host directly):")
+        parts.append(
+            f"SECURITY — {len(fresh_bans)} IP{'s' if len(fresh_bans) != 1 else ''}"
+            f" newly blocked in the last {NEW_BAN_WINDOW_HOURS}h"
+        )
+        if ongoing_bans:
+            ongoing_cats: dict[str, int] = defaultdict(int)
+            for b in ongoing_bans:
+                ongoing_cats[b.get("category", "unknown")] += 1
+            ongoing_str = ", ".join(
+                f"{cat} \xd7{n}"
+                for cat, n in sorted(ongoing_cats.items(), key=lambda x: -x[1])
+            )
+            parts.append(
+                f"  ONGOING BANS — {len(ongoing_bans)} older IP"
+                f"{'s' if len(ongoing_bans) != 1 else ''} still blocked ({ongoing_str});"
+                f" background only — do not name them or report them as new attacks."
+            )
 
         if auth_bans:
             parts.append(
@@ -1086,6 +1105,7 @@ def _merge_crowdsec(bans: list[dict], cs_decisions: list[dict]) -> list[dict]:
             "blocked_for":  _fmt_duration((now - banned_dt).total_seconds()),
             "expires_in":   _fmt_duration(remaining),
             "ban_length":   _fmt_ban_length(duration_total),
+            "fresh":        (now - banned_dt).total_seconds() <= NEW_BAN_WINDOW_HOURS * 3600,
             "hit_count":    0,
             "paths":        [],
             "category":     _cs_scenario_to_category(d.get("scenario", "")),
@@ -1140,6 +1160,7 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
                 if not permanent and expires_ts <= now.timestamp():
                     continue  # expired (cf-fail2ban cleanup may be pending)
                 ban_start = datetime.fromtimestamp(banned_ts, tz=timezone.utc)
+                fresh = (now.timestamp() - banned_ts) <= NEW_BAN_WINDOW_HOURS * 3600
 
                 # Live access log data (present if ban is recent, absent if log has rolled)
                 # Normalize IP notation before lookup (state file and access log may differ)
@@ -1182,6 +1203,7 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
                     "blocked_for":   _fmt_duration((now - ban_start).total_seconds()),
                     "expires_in":    expires_in_str,
                     "ban_length":    ban_length_str,
+                    "fresh":         fresh,
                     "hit_count":     hit_count,
                     "paths":         paths,
                     "category":      category,
@@ -1230,6 +1252,7 @@ async def check_fail2ban_bans() -> tuple[list[dict], list[dict]]:
             "blocked_for":  _fmt_duration((now - ban_start).total_seconds()),
             "expires_in":   _fmt_duration((expires - now).total_seconds()),
             "ban_length":   _fmt_ban_length(BANTIME_HOURS * 3600),
+            "fresh":        (now - ban_start).total_seconds() <= NEW_BAN_WINDOW_HOURS * 3600,
             "hit_count":    len(hits),
             "paths":        paths,
             "category":     _classify_ban(paths),
