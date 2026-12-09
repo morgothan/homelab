@@ -665,7 +665,7 @@ services:
 ########## Redis
 # Shared session store for Authelia (db 0) and Traefik (db 1), exposed to LAN on :6379
   redis:
-    image: redis:8.12.1
+    image: redis:8.12.2
       #image: docker.io/valkey/valkey:latest
     container_name: redis
     healthcheck:
