@@ -23,13 +23,11 @@ def load_json(path: str) -> Any | None:
         return None
 
 
-def save_json(path: str, data: Any) -> bool:
-    """Atomically replace PATH with a UTF-8 JSON representation of DATA.
+def _atomic_write(path: str, mode: str, writer) -> bool:
+    """Replace PATH via a same-directory temp file, logging suppressed failures.
 
-    Errors are logged and suppressed for compatibility with the historical worker
-    behavior: a transient persistence failure must not terminate a long-running
-    collector process. Returns True once the file was replaced, False when the
-    save failed and was suppressed.
+    Shared by JSON and binary persistence so both get identical durability
+    semantics; WRITER receives the open destination handle.
     """
     temporary_path = None
     try:
@@ -38,10 +36,12 @@ def save_json(path: str, data: Any) -> bool:
             os.makedirs(parent, exist_ok=True)
         descriptor, temporary_path = tempfile.mkstemp(
             dir=parent or ".", prefix=f".{os.path.basename(path)}.", suffix=".tmp")
-        with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
-            json.dump(redact_data(data), destination, ensure_ascii=False)
-            destination.flush()
-            os.fsync(destination.fileno())
+        destination = (os.fdopen(descriptor, mode) if "b" in mode
+                       else os.fdopen(descriptor, mode, encoding="utf-8"))
+        with destination as handle:
+            writer(handle)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(temporary_path, 0o644)
         os.replace(temporary_path, path)
         return True
@@ -55,3 +55,26 @@ def save_json(path: str, data: Any) -> bool:
             except OSError as cleanup_error:
                 log.debug("Failed to remove temporary file %s: %s", temporary_path, cleanup_error)
     return False
+
+
+def save_json(path: str, data: Any) -> bool:
+    """Atomically replace PATH with a UTF-8 JSON representation of DATA.
+
+    Errors are logged and suppressed for compatibility with the historical worker
+    behavior: a transient persistence failure must not terminate a long-running
+    collector process. Returns True once the file was replaced, False when the
+    save failed and was suppressed.
+    """
+    return _atomic_write(
+        path, "w",
+        lambda handle: json.dump(redact_data(data), handle, ensure_ascii=False))
+
+
+def save_bytes(path: str, data: bytes) -> bool:
+    """Atomically replace PATH with DATA, creating parents as needed.
+
+    Story images are written through this helper so a reader never observes a
+    partially written file. Failure semantics match save_json: logged, suppressed,
+    False returned.
+    """
+    return _atomic_write(path, "wb", lambda handle: handle.write(data))

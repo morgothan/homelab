@@ -54,6 +54,21 @@ class ArticleIdTests(unittest.TestCase):
         self.assertEqual(projected["article_id"], reader.article_fingerprint(addition))
 
 
+class ImageProjectionTests(unittest.TestCase):
+    def test_projected_article_keeps_image_fields(self):
+        article = {"headline": "UPS Steady", "blurb": "Load is normal.", "section": "Weather",
+                   "image": "/images/charts/2026-12-09-ups-load.svg", "image_alt": "UPS load"}
+        edition = reader.project_edition({"date": "2026-12-09", "newspaper": [article]})
+        self.assertEqual(edition["lead"]["image"], article["image"])
+        self.assertEqual(edition["lead"]["image_alt"], "UPS load")
+
+    def test_projection_omits_absent_image_fields(self):
+        article = {"headline": "City", "blurb": "Status", "section": "City Hall"}
+        edition = reader.project_edition({"date": "2026-12-09", "newspaper": [article]})
+        self.assertNotIn("image", edition["lead"])
+        self.assertNotIn("image_alt", edition["lead"])
+
+
 class ProjectEditionTests(unittest.TestCase):
     def test_lead_skips_media_additions(self):
         record = {

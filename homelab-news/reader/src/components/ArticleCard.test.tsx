@@ -35,6 +35,31 @@ const ARTICLE: Article = {
 };
 
 describe("ArticleCard", () => {
+
+  const IMAGE_ARTICLE: Article = {
+    ...ARTICLE,
+    image: "/images/posters/abc.jpg",
+    image_alt: "Poster: Example Movie (2026)",
+  };
+
+  it("renders a story image with its alt text", () => {
+    const img = mount(IMAGE_ARTICLE).querySelector(".article-figure img")!;
+    expect(img.getAttribute("src")).toBe("/images/posters/abc.jpg");
+    expect(img.getAttribute("alt")).toBe("Poster: Example Movie (2026)");
+    expect(img.getAttribute("loading")).toBe("lazy");
+  });
+
+  it("renders no figure without an image or in a brief", () => {
+    expect(mount(ARTICLE).querySelector(".article-figure")).toBeNull();
+    dispose?.();
+    expect(mount(IMAGE_ARTICLE, "2026-11-27", "brief").querySelector(".article-figure")).toBeNull();
+  });
+
+  it("hides the figure when the image fails to load", () => {
+    const figure = mount(IMAGE_ARTICLE).querySelector(".article-figure") as HTMLElement;
+    figure.querySelector("img")!.dispatchEvent(new Event("error"));
+    expect(figure.hidden).toBe(true);
+  });
   it("renders the section, headline and blurb", () => {
     const container = mount(ARTICLE);
     expect(container.querySelector(".article-kicker")!.textContent).toBe("City Hall");

@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -156,6 +157,24 @@ class ReaderStaticTests(unittest.TestCase):
     def test_root_favicon_and_health_stay_unshadowed(self):
         self.assertEqual(self.client.get("/health").json()["status"], "ok")
         self.assertIn("svg", self.client.get("/favicon.svg").headers["content-type"])
+
+    def test_story_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            images = os.path.join(tmp, "images")  # does not exist yet
+            with patch("config.IMAGE_DIR", images):
+                client = TestClient(importlib.reload(web).app)
+            try:
+                missing = client.get("/images/charts/a.svg")
+                self.assertEqual(missing.status_code, 404)
+                self.assertNotEqual(missing.text, SHELL)
+                os.makedirs(os.path.join(images, "charts"))
+                _write(os.path.join(images, "charts", "a.svg"), "<svg/>")
+                found = client.get("/images/charts/a.svg")
+                self.assertEqual(found.status_code, 200)
+                self.assertEqual(found.headers["cache-control"], "no-cache")
+                self.assertIn("image/svg+xml", found.headers["content-type"])
+            finally:
+                importlib.reload(web)
 
 
 if __name__ == "__main__":

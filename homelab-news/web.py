@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from config import MEDIA_EVENTS_FILE
+from config import IMAGE_DIR, MEDIA_EVENTS_FILE
 from storage import save_json
 from reader_common import load_redacted
 from webhooks import authenticated_payload
@@ -55,6 +55,21 @@ def _reader_shell() -> Response:
 _reader_assets = os.path.join(READER_STATIC_DIR, "assets")
 if os.path.isdir(_reader_assets):
     app.mount("/assets", ImmutableStaticFiles(directory=_reader_assets), name="reader-assets")
+
+
+class StoryImageFiles(StaticFiles):
+    """Story images: overwritten in place, and absent until the first one is produced."""
+
+    async def check_config(self) -> None:
+        """Let a missing directory be an ordinary 404 instead of a RuntimeError."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/images", StoryImageFiles(directory=IMAGE_DIR, check_dir=False), name="story-images")
 
 
 def _reader_query(request: Request) -> str:
@@ -178,7 +193,7 @@ async def health():
 
 
 # "classic" is defense-in-depth: the redirect routes above already handle it.
-_SPA_RESERVED_TOP_LEVEL = {"api", "classic", "assets", "reader"}
+_SPA_RESERVED_TOP_LEVEL = {"api", "classic", "assets", "images", "reader"}
 
 
 @app.get("/", include_in_schema=False)

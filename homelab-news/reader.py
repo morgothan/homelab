@@ -38,7 +38,7 @@ def _project_article(article: dict) -> dict:
         "blurb": str(article.get("blurb") or ""),
         "section": _normalized_section(article.get("section")),
     }
-    for field in ("source", "media_additions"):
+    for field in ("source", "media_additions", "image", "image_alt"):
         if article.get(field) is not None:
             projected[field] = article[field]
     return projected

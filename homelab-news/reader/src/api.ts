@@ -17,6 +17,10 @@ export interface Article {
   investigation_id?: string;
   /** Stable per-edition article fingerprint; links to the on-demand investigation page. */
   article_id?: string;
+  /** Site path to a story image (chart or poster); rendered unchanged. */
+  image?: string;
+  /** Alt text for the story image. */
+  image_alt?: string;
 }
 
 export interface Section {

@@ -11,6 +11,7 @@ import config
 import lib
 import runtime
 import storage
+from storage import save_bytes
 from containers import _semver_sort_key, _semver_tag_pattern
 from homelab_news.capabilities import configured_capabilities
 from homelab_news.configuration import load_settings
@@ -150,6 +151,23 @@ class StorageTests(unittest.TestCase):
                 destination.write("{")
             with self.assertLogs(storage.log, logging.WARNING):
                 self.assertIsNone(storage.load_json(path))
+
+
+class SaveBytesTests(unittest.TestCase):
+    def test_creates_parents_and_replaces_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "images", "a.jpg")
+            self.assertTrue(save_bytes(path, b"old"))
+            self.assertTrue(save_bytes(path, b"new"))
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), b"new")
+            self.assertEqual(os.listdir(os.path.dirname(path)), ["a.jpg"])
+
+    def test_unwritable_target_returns_false(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = os.path.join(tmp, "file")
+            open(blocker, "w").close()
+            self.assertFalse(save_bytes(os.path.join(blocker, "a.jpg"), b"x"))
 
 
 class ArticleContractTests(unittest.TestCase):

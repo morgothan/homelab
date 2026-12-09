@@ -55,6 +55,12 @@ export default function ArticleCard(props: ArticleCardProps) {
           <Show when={props.heading !== "h4"} fallback={<h4>{headline()}</h4>}>
             <h3>{headline()}</h3>
           </Show>
+          <Show when={props.article.image}>
+            <figure class="article-figure">
+              <img src={props.article.image} alt={props.article.image_alt ?? ""} loading="lazy"
+                onError={(event) => { (event.currentTarget.parentElement as HTMLElement).hidden = true; }} />
+            </figure>
+          </Show>
           <Show
             when={additions().length > 0}
             fallback={<Show when={props.article.blurb}><p class="article-blurb">{props.article.blurb}</p></Show>}

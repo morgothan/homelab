@@ -26,6 +26,8 @@ class Article(TypedDict):
     blurb: str
     section: str
     source: NotRequired[str]
+    image: NotRequired[str]
+    image_alt: NotRequired[str]
 
 
 def validate_articles(raw: object, max_count: int = 16) -> list[Article]:
