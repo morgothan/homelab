@@ -113,10 +113,17 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
                             item_id, response.status_code)
                 continue
             try:
-                items = response.json().get("Items") or []
+                payload = response.json()
             except ValueError:
                 log.warning("Jellyfin item lookup for %s returned invalid JSON", item_id)
                 continue
+            if not isinstance(payload, dict):
+                log.warning("Jellyfin item lookup for %s returned an unexpected payload",
+                            item_id)
+                continue
+            items = payload.get("Items")
+            if not isinstance(items, list):
+                items = []
             item = items[0] if items else None
             if not isinstance(item, dict):
                 log.warning("Jellyfin item %s not found; trying the next addition", item_id)

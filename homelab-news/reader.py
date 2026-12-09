@@ -31,7 +31,8 @@ def _normalized_section(value: object) -> str:
 
 
 def _project_article(article: dict) -> dict:
-    """Keep reader-facing article fields, adding optional source/media additions."""
+    """Keep reader-facing article fields, including optional source, media
+    additions and story images."""
     projected = {
         "article_id": article_fingerprint(article),
         "headline": str(article.get("headline") or ""),

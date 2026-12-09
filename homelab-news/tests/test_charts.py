@@ -31,6 +31,10 @@ class LineChartTests(unittest.TestCase):
         for expected in ("Load <%>", "67", "44"):
             self.assertIn(expected, text)
 
+    def test_flat_series_labels_one_value(self):
+        svg = charts.line_chart([(0.0, 45.0), (600.0, 45.0)], title="Flat")
+        self.assertEqual(svg.count(">45<"), 1)
+
     def test_flat_series_renders(self):
         for value in (0.0, 45.0):
             svg = charts.line_chart([(0.0, value), (600.0, value)], title="Flat")
@@ -52,6 +56,11 @@ class FetchRangeTests(unittest.TestCase):
     def test_parses_values_and_drops_non_finite(self):
         body = {"data": {"result": [{"values": [[1, "2"], [2, "NaN"], [3, "+Inf"], [4, "5"]]}]}}
         self.assertEqual(self._fetch(httpx.Response(200, json=body)), [(1.0, 2.0), (4.0, 5.0)])
+
+    def test_all_non_finite_values_warn_and_return_none(self):
+        body = {"data": {"result": [{"values": [[1, "NaN"], [2, "+Inf"]]}]}}
+        with self.assertLogs(charts.log, level="WARNING"):
+            self.assertIsNone(self._fetch(httpx.Response(200, json=body)))
 
     def test_bad_responses_return_none(self):
         for response in (httpx.Response(500), httpx.Response(200, text="nope"),

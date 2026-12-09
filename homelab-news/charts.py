@@ -98,9 +98,12 @@ def line_chart(points: list[tuple[float, float]], *, title: str) -> str | None:
     labels = (
         f'<text x="{LEFT - 8}" y="{py(y_max) + 4:.1f}" text-anchor="end" '
         f'fill="{MUTED}" font-size="12">{_label(y_max)}</text>'
-        f'<text x="{LEFT - 8}" y="{py(y_min) + 4:.1f}" text-anchor="end" '
-        f'fill="{MUTED}" font-size="12">{_label(y_min)}</text>'
     )
+    if _label(y_min) != _label(y_max):
+        labels += (
+            f'<text x="{LEFT - 8}" y="{py(y_min) + 4:.1f}" text-anchor="end" '
+            f'fill="{MUTED}" font-size="12">{_label(y_min)}</text>'
+        )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" '
         f'viewBox="0 0 {WIDTH} {HEIGHT}">'
@@ -134,11 +137,15 @@ async def fetch_range(query: str) -> list[tuple[float, float]] | None:
         if not series:
             log.warning("Prometheus range query returned no series")
             return None
+        raw = series[0]["values"]
         points = []
-        for timestamp, value in series[0]["values"]:
+        for timestamp, value in raw:
             point = (float(timestamp), float(value))
             if math.isfinite(point[1]):
                 points.append(point)
+        if raw and len(points) < 2:
+            log.warning("Prometheus range query left fewer than two finite points")
+            return None
         return points
     except Exception as error:
         log.warning("Prometheus range query failed: %s", error)

@@ -28,6 +28,7 @@ class PosterTests(unittest.TestCase):
         self.items = {"movie-1": {"Type": "Movie"},
                       "ep-1": {"Type": "Episode", "SeriesId": "series-1"}}
         self.error = None
+        self.null_items = set()
         links = os.path.join(tmp.name, "links.json")
         with open(links, "w", encoding="utf-8") as handle:
             json.dump({"gone (2026)": {"item_id": "gone"},
@@ -48,7 +49,11 @@ class PosterTests(unittest.TestCase):
         if self.error:
             raise self.error
         if request.url.path == "/Items":
-            item = self.items.get(request.url.params["Ids"])
+            item_id = request.url.params["Ids"]
+            if item_id in self.null_items:
+                return httpx.Response(200, content=b"null",
+                                      headers={"content-type": "application/json"})
+            item = self.items.get(item_id)
             return httpx.Response(200, json={"Items": [item] if item else []})
         return httpx.Response(200, content=JPEG, headers={"content-type": "image/jpeg"})
 
@@ -78,6 +83,12 @@ class PosterTests(unittest.TestCase):
     def test_unresolved_and_deleted_items_fall_through_to_the_next_title(self):
         card = self._attach(_event("Unknown"), _event("Gone (2026)"), _event("Movie (2026)"))
         self.assertEqual(card["image_alt"], "Poster: Movie (2026)")
+
+    def test_null_item_payload_falls_through_to_the_next_candidate(self):
+        self.null_items.add("movie-1")
+        card = self._attach(_event("Movie (2026)"),
+                            _event("Show S01E01 — Pilot", "episode", "Show"))
+        self.assertEqual(card["image_alt"], "Poster: Show")
 
     def test_unreachable_jellyfin_stops_after_one_request(self):
         self.error = httpx.ConnectError("down")
