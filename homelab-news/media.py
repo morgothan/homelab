@@ -26,6 +26,29 @@ from runtime import configure_logging
 
 log = logging.getLogger(__name__)
 
+_YEAR_SUFFIX = re.compile(r"^(?P<title>.+?)\s*\((?P<year>\d{4})\)\s*$")
+
+
+def _split_year(title: str) -> tuple[str, Optional[int]]:
+    """Split a trailing four-digit year from a series or movie title.
+
+    Sonarr includes the year in a series title ("Scrubs (2026)") while the
+    library names the series itself ("Scrubs").  A parenthesised non-year
+    qualifier such as "Euphoria (US)" is part of the name and stays intact.
+    """
+    match = _YEAR_SUFFIX.fullmatch(title.strip())
+    if not match:
+        return title.strip(), None
+    return match.group("title").strip(), int(match.group("year"))
+
+
+def _year_matches(item: dict, year: Optional[int]) -> bool:
+    """Return True when ITEM's year is absent or equals YEAR."""
+    if year is None:
+        return True
+    item_year = item.get("ProductionYear")
+    return item_year is None or item_year == year
+
 
 def load_media_events(since: datetime) -> list[dict]:
     """Return Seerr webhook events received within the requested news window."""
@@ -373,16 +396,21 @@ async def resolve_jellyfin_links(media_events: list[dict]) -> dict[str, str]:
             for subject in unresolved:
                 event = events_by_title.get(subject, {})
                 lookup_title = str(event.get("lookup_title") or subject).strip()
-                match = re.fullmatch(r"(.+?)\s*\((\d{4})\)", lookup_title)
                 episode_match = re.fullmatch(
                     r"(.+?)\s+S(\d+)E(\d+)\s+[—-]\s+(.+)", subject,
                     flags=re.IGNORECASE,
                 )
-                search_title = (
-                    episode_match.group(4).strip() if episode_match
-                    else match.group(1).strip() if match else lookup_title
-                )
-                expected_year = int(match.group(2)) if match else None
+                if episode_match:
+                    series_title, series_year = _split_year(episode_match.group(1))
+                    _, lookup_year = _split_year(lookup_title)
+                    expected_series = series_title.casefold()
+                    expected_year = (
+                        series_year if series_year is not None else lookup_year
+                    )
+                    search_title = episode_match.group(4).strip()
+                else:
+                    expected_series = ""
+                    search_title, expected_year = _split_year(lookup_title)
                 response = await client.get(
                     f"{JELLYFIN_URL}/Items",
                     headers=headers,
@@ -398,7 +426,6 @@ async def resolve_jellyfin_links(media_events: list[dict]) -> dict[str, str]:
                 )
                 response.raise_for_status()
                 if episode_match:
-                    expected_series = episode_match.group(1).strip().casefold()
                     expected_season = int(episode_match.group(2))
                     expected_episode = int(episode_match.group(3))
                     candidates = [
@@ -408,6 +435,7 @@ async def resolve_jellyfin_links(media_events: list[dict]) -> dict[str, str]:
                         == expected_series
                         and item.get("ParentIndexNumber") == expected_season
                         and item.get("IndexNumber") == expected_episode
+                        and _year_matches(item, expected_year)
                     ]
                     # Some libraries contain episodes with broken Name metadata
                     # (for example, several NOVA specials are named only "NOVA").
@@ -418,7 +446,7 @@ async def resolve_jellyfin_links(media_events: list[dict]) -> dict[str, str]:
                             f"{JELLYFIN_URL}/Items",
                             headers=headers,
                             params={
-                                "SearchTerm": episode_match.group(1).strip(),
+                                "SearchTerm": series_title,
                                 "Recursive": "true",
                                 "IncludeItemTypes": "Series",
                                 "Fields": "ProductionYear",
@@ -432,6 +460,7 @@ async def resolve_jellyfin_links(media_events: list[dict]) -> dict[str, str]:
                             and str(item.get("Name") or "").strip().casefold()
                             == expected_series
                             and item.get("Id")
+                            and _year_matches(item, expected_year)
                         ]
                         if len(series_candidates) == 1:
                             episode_response = await client.get(

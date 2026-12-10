@@ -71,6 +71,124 @@ class MediaEventTests(unittest.TestCase):
         self.assertEqual(Client.search_params["SearchTerm"], "Athens: Birth of Democracy")
         self.assertIn("id=episode-1", links[event["subject"]])
 
+    def test_jellyfin_episode_link_matches_series_year_suffix(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.payload
+
+        class Client:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def get(self, url, **kwargs):
+                if url.endswith("/System/Info"):
+                    return Response({"Id": "server-1"})
+                term = kwargs.get("params", {}).get("SearchTerm", "")
+                if term == "My Wonderful Life":
+                    return Response({"Items": [
+                        {"Id": "old-scrubs", "Type": "Episode", "Name": "My Wonderful Life",
+                         "SeriesName": "Scrubs", "ProductionYear": 2001,
+                         "ParentIndexNumber": 2, "IndexNumber": 10},
+                        {"Id": "new-scrubs", "Type": "Episode", "Name": "My Wonderful Life",
+                         "SeriesName": "Scrubs", "ProductionYear": 2026,
+                         "ParentIndexNumber": 2, "IndexNumber": 10},
+                    ]})
+                return Response({"Items": []})
+
+        event = {
+            "event": "Episode Download Imported",
+            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(media, "MEDIA_LINKS_FILE", os.path.join(tmp, "links.json")), \
+             patch.object(media, "JELLYFIN_URL", "http://jellyfin"), \
+             patch.object(media, "JELLYFIN_KEY", "key"), \
+             patch.object(media, "JELLYFIN_WEB_URL", "https://watch.example"), \
+             patch.object(media.httpx, "AsyncClient", Client):
+            links = asyncio.run(media.resolve_jellyfin_links([event]))
+
+        self.assertEqual(links[event["subject"]],
+                         "https://watch.example/web/#/details?id=new-scrubs"
+                         "&serverId=server-1")
+
+    def test_jellyfin_episode_link_finds_series_by_stripped_year(self):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.payload
+
+        class Client:
+            search_terms = []
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def get(self, url, **kwargs):
+                if url.endswith("/System/Info"):
+                    return Response({"Id": "server-1"})
+                if url.endswith("/Episodes"):
+                    return Response({"Items": [
+                        {"Id": "new-episode", "Type": "Episode",
+                         "Name": "My Wonderful Life", "SeriesName": "Scrubs",
+                         "ProductionYear": 2026, "ParentIndexNumber": 2,
+                         "IndexNumber": 10},
+                    ]})
+                term = kwargs.get("params", {}).get("SearchTerm", "")
+                Client.search_terms.append(term)
+                if term == "Scrubs":
+                    return Response({"Items": [
+                        {"Id": "old-series", "Type": "Series", "Name": "Scrubs",
+                         "ProductionYear": 2001},
+                        {"Id": "new-series", "Type": "Series", "Name": "Scrubs",
+                         "ProductionYear": 2026},
+                    ]})
+                return Response({"Items": []})
+
+        event = {
+            "event": "Episode Download Imported",
+            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        }
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(media, "MEDIA_LINKS_FILE", os.path.join(tmp, "links.json")), \
+             patch.object(media, "JELLYFIN_URL", "http://jellyfin"), \
+             patch.object(media, "JELLYFIN_KEY", "key"), \
+             patch.object(media, "JELLYFIN_WEB_URL", "https://watch.example"), \
+             patch.object(media.httpx, "AsyncClient", Client):
+            links = asyncio.run(media.resolve_jellyfin_links([event]))
+
+        self.assertIn("Scrubs", Client.search_terms)
+        self.assertNotIn("Scrubs (2026)", Client.search_terms)
+        self.assertEqual(links[event["subject"]],
+                         "https://watch.example/web/#/details?id=new-episode"
+                         "&serverId=server-1")
+
     def test_jellyfin_recent_items_include_movies_and_episodes(self):
         now = datetime.now(timezone.utc)
 
