@@ -192,7 +192,7 @@ data/
   reader_feed.json        # projected reader feed index (~1.3 MB for 286 editions; article/investigation ids), rebuilt with archive/index.json
   article_snapshots.json  # bounded live story snapshots (cap 500) so retired article links can still open the Investigation Desk
   images/
-    posters/              # cached Jellyfin posters for the library card, keyed by Jellyfin item id
+    posters/              # cached Jellyfin posters for the library card's lead addition
     charts/               # SVG metric charts for matching stories, rewritten each cycle
 ```
 

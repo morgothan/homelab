@@ -1,8 +1,9 @@
-"""Attach a Jellyfin poster to the deterministic library-additions card.
+"""Attach the lead addition's Jellyfin poster to the library card.
 
 Posters are cached under ``IMAGE_DIR/posters`` keyed by the Jellyfin item id, so
 later cycles reuse a downloaded image without contacting Jellyfin.  The producer
-never raises: a broken or unreachable server leaves the card text-only.
+never raises: an unresolved lead addition or an unreachable server leaves the
+card text-only instead of showing an older title's poster.
 """
 
 import hashlib
@@ -18,7 +19,6 @@ from storage import load_json, save_bytes
 log = logging.getLogger(__name__)
 
 LIBRARY_SOURCE = "seerr-library-additions"
-MAX_POSTER_CANDIDATES = 10
 POSTER_MAX_WIDTH = 512
 POSTER_QUALITY = 90
 
@@ -35,6 +35,20 @@ def _item_id(event: dict, cache: dict) -> str:
     if isinstance(cached, dict):
         return str(cached.get("item_id") or "").strip()
     return ""
+
+
+def _lead_event(media_events: list[dict]) -> dict | None:
+    """Return the addition that heads the library card, or None."""
+    for event in media_events:
+        event_type = " ".join((
+            str(event.get("notification_type", "")),
+            str(event.get("event", "")),
+        )).lower()
+        if "available" not in event_type and "imported" not in event_type:
+            continue
+        if str(event.get("subject") or "").strip():
+            return event
+    return None
 
 
 def _poster_alt(event: dict) -> str:
@@ -107,42 +121,32 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
     if not JELLYFIN_URL or not JELLYFIN_KEY:
         return
 
+    event = _lead_event(media_events)
+    if event is None:
+        return
     cache = load_json(MEDIA_LINKS_FILE) or {}
     if not isinstance(cache, dict):
         cache = {}
-    candidates: list[tuple[dict, str]] = []
-    for event in media_events:
-        item_id = _item_id(event, cache)
-        if not item_id:
-            continue
-        candidates.append((event, item_id))
-        if len(candidates) >= MAX_POSTER_CANDIDATES:
-            break
-    if not candidates:
+    item_id = _item_id(event, cache)
+    if not item_id:
+        # No poster for the lead addition: an older title's poster would
+        # misrepresent the card, so leave it text-only.
         return
 
     poster_dir = os.path.join(IMAGE_DIR, "posters")
-    reachable = True
-    async with httpx.AsyncClient(timeout=10) as client:
-        # Newest first: an older cached poster must not outrank a newer title.
-        for event, item_id in candidates:
-            name = _poster_name(item_id)
-            path = os.path.join(poster_dir, name)
-            if not os.path.isfile(path):
-                if not reachable:
-                    continue
-                try:
-                    image = await _fetch_poster(client, item_id)
-                except httpx.TransportError as error:
-                    # One timeout is enough; older titles may still be cached.
-                    log.warning("Jellyfin unreachable; using cached posters only: %s", error)
-                    reachable = False
-                    continue
-                if image is None:
-                    continue
-                if not save_bytes(path, image):
-                    log.warning("Could not save poster %s; trying the next addition", name)
-                    continue
-            card["image"] = f"/images/posters/{name}"
-            card["image_alt"] = _poster_alt(event)
+    name = _poster_name(item_id)
+    path = os.path.join(poster_dir, name)
+    if not os.path.isfile(path):
+        async with httpx.AsyncClient(timeout=10) as client:
+            try:
+                image = await _fetch_poster(client, item_id)
+            except httpx.TransportError as error:
+                log.warning("Jellyfin unreachable; leaving the library card text-only: %s", error)
+                return
+        if image is None:
             return
+        if not save_bytes(path, image):
+            log.warning("Could not save poster %s; leaving the library card text-only", name)
+            return
+    card["image"] = f"/images/posters/{name}"
+    card["image_alt"] = _poster_alt(event)

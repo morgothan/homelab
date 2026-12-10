@@ -17,7 +17,9 @@ REAL_CLIENT = httpx.AsyncClient
 
 
 def _event(subject, kind="movie", lookup=""):
-    return {"subject": subject, "lookup_title": lookup or subject, "media": {"mediaType": kind}}
+    return {"notification_type": "MEDIA_AVAILABLE", "event": "Media Available",
+            "subject": subject, "lookup_title": lookup or subject,
+            "media": {"mediaType": kind}}
 
 
 class PosterTests(unittest.TestCase):
@@ -88,15 +90,15 @@ class PosterTests(unittest.TestCase):
         self.assertIn("/Items/series-1/Images/Primary", self.requests)
         self.assertEqual(card["image_alt"], "Poster: Show")
 
-    def test_unresolved_and_deleted_items_fall_through_to_the_next_title(self):
+    def test_unresolved_newest_title_leaves_the_card_text_only(self):
         card = self._attach(_event("Unknown"), _event("Gone (2026)"), _event("Movie (2026)"))
-        self.assertEqual(card["image_alt"], "Poster: Movie (2026)")
+        self.assertNotIn("image", card)
 
-    def test_null_item_payload_falls_through_to_the_next_candidate(self):
+    def test_null_newest_item_leaves_the_card_text_only(self):
         self.null_items.add("movie-1")
         card = self._attach(_event("Movie (2026)"),
                             _event("Show S01E01 — Pilot", "episode", "Show"))
-        self.assertEqual(card["image_alt"], "Poster: Show")
+        self.assertNotIn("image", card)
 
     def test_unreachable_jellyfin_stops_after_one_request(self):
         self.error = httpx.ConnectError("down")
@@ -108,13 +110,13 @@ class PosterTests(unittest.TestCase):
         self._attach(older)
         self.assertEqual(self._attach(newer, older)["image_alt"], "Poster: Show")
 
-    def test_unreachable_jellyfin_falls_back_to_an_older_cached_poster(self):
+    def test_unreachable_jellyfin_does_not_reuse_an_older_poster(self):
         older = _event("Movie (2026)")
         self._attach(older)
         self.requests.clear()
         self.error = httpx.ConnectError("down")
         card = self._attach(_event("Gone (2026)"), _event("Show S01E01 — Pilot"), older)
-        self.assertEqual(card["image_alt"], "Poster: Movie (2026)")
+        self.assertNotIn("image", card)
         self.assertEqual(len(self.requests), 1)
 
     def test_connection_lost_during_image_download_stops_requests(self):
@@ -128,7 +130,7 @@ class PosterTests(unittest.TestCase):
         self.assertNotIn("image", card)
         self.assertEqual(self.requests, ["/Items", "/Items/movie-1/Images/Primary"])
 
-    def test_unusable_images_are_not_saved_and_fall_through(self):
+    def test_unusable_newest_image_leaves_the_card_text_only(self):
         for bad in ((404, "image/jpeg", JPEG), (200, "text/html", b"<html>login</html>"),
                     (200, "image/jpeg", b"")):
             with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp, \
@@ -136,8 +138,9 @@ class PosterTests(unittest.TestCase):
                 self.images = {"movie-1": bad}
                 card = self._attach(_event("Movie (2026)"),
                                     _event("Show S01E01 — Pilot", "episode", "Show"))
-                self.assertEqual(card["image_alt"], "Poster: Show")
-                self.assertEqual(len(os.listdir(os.path.join(tmp, "posters"))), 1)
+                self.assertNotIn("image", card)
+                poster_dir = os.path.join(tmp, "posters")
+                self.assertEqual(os.listdir(poster_dir) if os.path.isdir(poster_dir) else [], [])
 
     def test_failed_item_lookup_downloads_nothing(self):
         self.item_status = 500
@@ -160,10 +163,6 @@ class PosterTests(unittest.TestCase):
     def test_item_id_on_the_event_wins_over_the_link_cache(self):
         self._attach({**_event("Movie (2026)"), "item_id": "ep-1"})
         self.assertIn("/Items/series-1/Images/Primary", self.requests)
-
-    def test_at_most_ten_titles_are_tried(self):
-        self._attach(*[{**_event(f"Deleted {n}"), "item_id": f"deleted-{n}"} for n in range(15)])
-        self.assertEqual(len(self.requests), 10)
 
     def test_unconfigured_jellyfin_makes_no_requests(self):
         for name in ("JELLYFIN_URL", "JELLYFIN_KEY"):
