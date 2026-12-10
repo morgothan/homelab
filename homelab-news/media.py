@@ -86,6 +86,11 @@ async def _fetch_recent_tautulli_media(since: datetime) -> list[dict]:
     events: dict[str, dict] = {}
     try:
         async with httpx.AsyncClient(timeout=20) as client:
+            status = await tautulli.command(client, "server_status")
+            if status.get("connected") is not True:
+                log.warning("Tautulli cannot reach Plex; using Seerr events")
+                return load_media_events(since)
+
             async def episodes_for(season_key: str) -> list[dict]:
                 data = await tautulli.command(
                     client, "get_children_metadata",
@@ -123,13 +128,46 @@ async def _fetch_recent_tautulli_media(since: datetime) -> list[dict]:
                     "media": {"mediaType": "movie"},
                 }
 
+            def add_episode(episode: dict) -> None:
+                if not wanted(episode):
+                    return
+                episode_key = str(episode.get("rating_key") or "")
+                if not episode_key or episode_key in events:
+                    return
+                series = str(
+                    episode.get("grandparent_title") or "Unknown series"
+                ).strip()
+                title = str(episode.get("title") or "Untitled").strip()
+                season_no = _int_or_none(episode.get("parent_media_index"))
+                episode_no = _int_or_none(episode.get("media_index"))
+                code = ""
+                if season_no is not None and episode_no is not None:
+                    code = f" S{season_no:02d}E{episode_no:02d}"
+                events[episode_key] = {
+                    "received_at": datetime.fromtimestamp(
+                        int(episode["added_at"]), timezone.utc).isoformat(),
+                    "notification_type": "MEDIA_AVAILABLE",
+                    "event": "Plex Library Item Added",
+                    "subject": f"{series}{code} — {title}",
+                    "lookup_title": series,
+                    "rating_key": episode_key,
+                    "series_rating_key": str(
+                        episode.get("grandparent_rating_key") or ""),
+                    "machine_id": machine_id,
+                    "media": {"mediaType": "episode"},
+                }
+
             for row in shows:
                 if not wanted(row):
                     continue
                 row_key = str(row.get("rating_key") or "")
                 if not row_key:
                     continue
-                if str(row.get("media_type") or "").lower() == "season":
+                media_type = str(row.get("media_type") or "").lower()
+                if media_type == "episode":
+                    add_episode(row)
+                    continue
+                if media_type == "season":
                     season_keys = [row_key]
                 else:
                     seasons = (await tautulli.command(
@@ -144,33 +182,7 @@ async def _fetch_recent_tautulli_media(since: datetime) -> list[dict]:
                 # container; its children cannot be fetched, so it is skipped.
                 for season_key in season_keys:
                     for episode in await episodes_for(season_key):
-                        if not wanted(episode):
-                            continue
-                        episode_key = str(episode.get("rating_key") or "")
-                        if not episode_key or episode_key in events:
-                            continue
-                        series = str(
-                            episode.get("grandparent_title") or "Unknown series"
-                        ).strip()
-                        title = str(episode.get("title") or "Untitled").strip()
-                        season_no = _int_or_none(episode.get("parent_media_index"))
-                        episode_no = _int_or_none(episode.get("media_index"))
-                        code = ""
-                        if season_no is not None and episode_no is not None:
-                            code = f" S{season_no:02d}E{episode_no:02d}"
-                        events[episode_key] = {
-                            "received_at": datetime.fromtimestamp(
-                                int(episode["added_at"]), timezone.utc).isoformat(),
-                            "notification_type": "MEDIA_AVAILABLE",
-                            "event": "Plex Library Item Added",
-                            "subject": f"{series}{code} — {title}",
-                            "lookup_title": series,
-                            "rating_key": episode_key,
-                            "series_rating_key": str(
-                                episode.get("grandparent_rating_key") or ""),
-                            "machine_id": machine_id,
-                            "media": {"mediaType": "episode"},
-                        }
+                        add_episode(episode)
     except Exception as e:
         log.warning("Recent Tautulli media query failed; using Seerr events: %s", e)
         return load_media_events(since)
@@ -440,10 +452,13 @@ def _pick_plex_show(
     for row in rows:
         if not row.get("rating_key"):
             continue
-        row_title, _ = _split_year(str(row.get("title") or ""))
+        row_title, row_year = _split_year(str(row.get("title") or ""))
         if row_title.casefold() != stripped.casefold():
             continue
-        if year is not None and _int_or_none(row.get("year")) != year:
+        if year is None:
+            if row_year is not None:
+                continue
+        elif _int_or_none(row.get("year")) != year:
             continue
         matches.append(row)
     return matches[0] if len(matches) == 1 else None
@@ -553,79 +568,147 @@ async def resolve_plex_links(media_events: list[dict]) -> dict[str, str]:
                     for subject in unresolved:
                         if not machine_id:
                             continue
-                        event = events_by_title.get(subject, {})
-                        lookup_title = str(
-                            event.get("lookup_title") or subject).strip()
-                        episode_match = re.fullmatch(
-                            r"(.+?)\s+S(\d+)E(\d+)\s+[—-]\s+(.+)",
-                            subject, flags=re.IGNORECASE)
-                        if episode_match:
-                            source_title = episode_match.group(1).strip()
-                            series_title, series_year = _split_year(source_title)
-                            if series_year is None:
-                                _, series_year = _split_year(lookup_title)
-                            expected_season = int(episode_match.group(2))
-                            expected_episode = int(episode_match.group(3))
-                            rows = await search(series_title)
-                            show = _pick_plex_show(
-                                rows.get("show") or [],
-                                source_title, series_title, series_year)
-                            if show is None:
-                                log.info(
-                                    "Plex show unresolved or ambiguous for %r",
-                                    subject)
-                                continue
-                            show_key = str(show["rating_key"])
-                            season = next((
-                                row for row in await seasons_for(show_key)
-                                if row.get("rating_key")
-                                and _int_or_none(row.get("media_index"))
-                                == expected_season
-                            ), None)
-                            if season is None:
-                                log.info(
-                                    "Plex season S%d missing for %r",
-                                    expected_season, subject)
-                                continue
-                            season_key = str(season["rating_key"])
-                            episode = next((
-                                row for row in await episodes_for(season_key)
-                                if row.get("rating_key")
-                                and _int_or_none(row.get("media_index"))
-                                == expected_episode
-                            ), None)
-                            if episode is None:
-                                log.info(
-                                    "Plex episode E%d missing for %r",
-                                    expected_episode, subject)
-                                continue
-                            rating_key = str(episode["rating_key"])
-                            series_rating_key = show_key
-                            media_type = "episode"
-                        else:
-                            source_title, source_year = _split_year(
-                                lookup_title)
-                            if source_year is None:
-                                _, source_year = _split_year(subject)
-                            rows = await search(source_title)
-                            movie = _pick_plex_movie(
-                                rows.get("movie") or [], source_title,
-                                source_year)
-                            if movie is None:
-                                log.info(
-                                    "Plex movie unresolved or ambiguous for %r",
-                                    subject)
-                                continue
-                            rating_key = str(movie["rating_key"])
-                            series_rating_key = ""
-                            media_type = "movie"
+                        try:
+                            event = events_by_title.get(subject, {})
+                            lookup_title = str(
+                                event.get("lookup_title") or subject).strip()
+                            episode_match = re.fullmatch(
+                                r"(.+?)\s+S(\d+)E(\d+)\s+[—-]\s+(.+)",
+                                subject, flags=re.IGNORECASE)
+                            if episode_match:
+                                source_title = episode_match.group(1).strip()
+                                series_title, series_year = _split_year(
+                                    source_title)
+                                if series_year is None:
+                                    _, series_year = _split_year(lookup_title)
+                                expected_season = int(episode_match.group(2))
+                                expected_episode = int(episode_match.group(3))
+                                rows = await search(series_title)
+                                show = _pick_plex_show(
+                                    rows.get("show") or [],
+                                    source_title, series_title, series_year)
+                                if show is None:
+                                    log.info(
+                                        "Plex show unresolved or ambiguous for %r",
+                                        subject)
+                                    continue
+                                show_key = str(show["rating_key"])
+                                season = next((
+                                    row for row in await seasons_for(show_key)
+                                    if row.get("rating_key")
+                                    and _int_or_none(row.get("media_index"))
+                                    == expected_season
+                                ), None)
+                                if season is None:
+                                    log.info(
+                                        "Plex season S%d missing for %r",
+                                        expected_season, subject)
+                                    continue
+                                season_key = str(season["rating_key"])
+                                episode = next((
+                                    row for row in await episodes_for(season_key)
+                                    if row.get("rating_key")
+                                    and _int_or_none(row.get("media_index"))
+                                    == expected_episode
+                                ), None)
+                                if episode is None:
+                                    log.info(
+                                        "Plex episode E%d missing for %r",
+                                        expected_episode, subject)
+                                    continue
+                                rating_key = str(episode["rating_key"])
+                                series_rating_key = show_key
+                                media_type = "episode"
+                            else:
+                                source_title, source_year = _split_year(
+                                    lookup_title)
+                                if source_year is None:
+                                    _, source_year = _split_year(subject)
+                                rows = await search(source_title)
+                                media = event.get("media") or {}
+                                declared = str(
+                                    media.get("mediaType") or "").strip().lower()
+                                if declared == "movie":
+                                    kind = "movie"
+                                elif declared in ("tv", "show", "series"):
+                                    kind = "show"
+                                else:
+                                    event_name = str(
+                                        event.get("event") or "").strip().lower()
+                                    if event_name.startswith("movie "):
+                                        kind = "movie"
+                                    elif event_name.startswith("series "):
+                                        kind = "show"
+                                    else:
+                                        kind = "unknown"
 
-                        cache[subject.casefold()] = _plex_cache_entry(
-                            rating_key, series_rating_key, machine_id,
-                            media_type)
-                        links[subject] = _plex_metadata_url(
-                            machine_id, rating_key)
-                        dirty = True
+                                if kind == "movie":
+                                    movie = _pick_plex_movie(
+                                        rows.get("movie") or [],
+                                        source_title, source_year)
+                                    if movie is None:
+                                        log.info(
+                                            "Plex movie unresolved or ambiguous for %r",
+                                            subject)
+                                        continue
+                                    rating_key = str(movie["rating_key"])
+                                    series_rating_key = ""
+                                    media_type = "movie"
+                                elif kind == "show":
+                                    show = _pick_plex_show(
+                                        rows.get("show") or [],
+                                        lookup_title, source_title,
+                                        source_year)
+                                    if show is None:
+                                        log.info(
+                                            "Plex show unresolved or ambiguous for %r",
+                                            subject)
+                                        continue
+                                    rating_key = str(show["rating_key"])
+                                    series_rating_key = ""
+                                    media_type = "show"
+                                else:
+                                    movie = _pick_plex_movie(
+                                        rows.get("movie") or [],
+                                        source_title, source_year)
+                                    show = _pick_plex_show(
+                                        rows.get("show") or [],
+                                        lookup_title, source_title,
+                                        source_year)
+                                    if movie is not None and show is not None:
+                                        log.warning(
+                                            "Plex link ambiguous for %r: both movie and show matched",
+                                            subject)
+                                        continue
+                                    if show is not None:
+                                        rating_key = str(show["rating_key"])
+                                        series_rating_key = ""
+                                        media_type = "show"
+                                    elif movie is not None:
+                                        rating_key = str(movie["rating_key"])
+                                        series_rating_key = ""
+                                        media_type = "movie"
+                                    else:
+                                        log.info(
+                                            "Plex link unresolved for %r", subject)
+                                        continue
+
+                            cache[subject.casefold()] = _plex_cache_entry(
+                                rating_key, series_rating_key, machine_id,
+                                media_type)
+                            links[subject] = _plex_metadata_url(
+                                machine_id, rating_key)
+                            dirty = True
+                        except httpx.TransportError as e:
+                            log.warning(
+                                "Plex link resolution stopped for %r: %s",
+                                subject, e)
+                            break
+                        except Exception as e:
+                            log.warning(
+                                "Plex link resolution failed for %r: %s",
+                                subject, e)
+                            continue
             except Exception as e:
                 log.warning("Plex link resolution failed: %s", e)
 

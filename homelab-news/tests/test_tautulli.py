@@ -88,6 +88,33 @@ class TautulliTests(unittest.TestCase):
             200, content=b"<html>not an image</html>", headers={"content-type": "text/html"})
         self.assertIsNone(self._run(tautulli.image(self._client(), "1234", 300, 450)))
 
+    def test_image_logs_status_and_content_type_for_http_error(self):
+        self.handler = lambda request: httpx.Response(
+            400, json={"error": "bad"})
+        with self.assertLogs(tautulli.log, level="WARNING") as captured:
+            self.assertIsNone(
+                self._run(tautulli.image(self._client(), "1234", 300, 450)))
+        self.assertEqual(len(captured.records), 1)
+        message = captured.output[0]
+        self.assertIn("1234", message)
+        self.assertIn("400", message)
+        self.assertIn("application/json", message)
+        self.assertNotIn("secret-key", message)
+
+    def test_image_logs_status_and_content_type_for_wrong_type(self):
+        self.handler = lambda request: httpx.Response(
+            200, content=b"<html>not an image</html>",
+            headers={"content-type": "text/html"})
+        with self.assertLogs(tautulli.log, level="WARNING") as captured:
+            self.assertIsNone(
+                self._run(tautulli.image(self._client(), "1234", 300, 450)))
+        self.assertEqual(len(captured.records), 1)
+        message = captured.output[0]
+        self.assertIn("1234", message)
+        self.assertIn("200", message)
+        self.assertIn("text/html", message)
+        self.assertNotIn("secret-key", message)
+
     def test_image_none_for_empty_body(self):
         self.handler = lambda request: httpx.Response(
             200, content=b"", headers={"content-type": "image/jpeg"})

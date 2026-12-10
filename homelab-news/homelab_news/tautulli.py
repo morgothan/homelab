@@ -1,8 +1,12 @@
 """Thin Tautulli API client used by the Plex media adapter."""
 
+import logging
+
 import httpx
 
 from config import TAUTULLI_KEY, TAUTULLI_URL
+
+log = logging.getLogger(__name__)
 
 
 class TautulliError(RuntimeError):
@@ -46,9 +50,15 @@ async def image(client: httpx.AsyncClient, rating_key: str, width: int, height: 
         },
         headers=_headers(),
     )
-    if response.status_code != 200:
-        return None
     content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-    if content_type != "image/jpeg":
+    if response.status_code != 200 or content_type != "image/jpeg":
+        log.warning(
+            "No poster for rating key %s: HTTP %s, content type %s",
+            rating_key, response.status_code, content_type or "(missing)")
         return None
-    return response.content or None
+    if not response.content:
+        log.warning(
+            "No poster for rating key %s: HTTP %s, content type %s (empty body)",
+            rating_key, response.status_code, content_type or "(missing)")
+        return None
+    return response.content

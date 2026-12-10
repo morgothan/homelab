@@ -33,22 +33,26 @@ class _Client:
 class _PlexLibrary:
     """Fake Tautulli command handler backed by a small Plex library."""
 
-    def __init__(self, shows=(), seasons=None, episodes=None, movies=(), fail_query=""):
+    def __init__(self, shows=(), seasons=None, episodes=None, movies=(),
+                 fail_query="", fail_error=RuntimeError):
         self.shows = list(shows)
         self.movies = list(movies)
         self.seasons = seasons or {}
         self.episodes = episodes or {}
         self.fail_query = fail_query
+        self.fail_error = fail_error
         self.calls = []
 
     async def command(self, client, name, **params):
         self.calls.append((name, dict(params)))
+        if name == "server_status":
+            return {"connected": True}
         if name == "get_server_info":
             return {"pms_identifier": "machine-1"}
         if name == "search":
             query = str(params.get("query") or "")
             if self.fail_query and query.casefold() == self.fail_query.casefold():
-                raise RuntimeError("Tautulli search failed")
+                raise self.fail_error("Tautulli search failed")
             key = query.casefold()
             return {"results_list": {
                 "show": [r for r in self.shows if key in r["title"].casefold()],
@@ -68,6 +72,8 @@ class MediaEventTests(unittest.TestCase):
         since_ts = int((now - timedelta(days=7)).timestamp())
 
         async def command(client, name, **params):
+            if name == "server_status":
+                return {"connected": True}
             if name == "get_server_info":
                 return {"pms_identifier": "machine-1"}
             if name == "get_recently_added" and params["media_type"] == "movie":
@@ -132,6 +138,118 @@ class MediaEventTests(unittest.TestCase):
             "Scrubs (2026) S02E10 — My Wonderful Life",
             "It (2017)",
         ])
+
+    def test_tautulli_disconnected_plex_falls_back_to_seerr_events(self):
+        now = datetime.now(timezone.utc)
+        stored = [{
+            "received_at": (now - timedelta(hours=1)).isoformat(),
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Series Request Now Available",
+            "subject": "Dig (2026)",
+        }]
+
+        async def command(client, name, **params):
+            if name == "server_status":
+                return {"connected": False}
+            raise AssertionError(name)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "media_events.json")
+            with open(path, "w") as f:
+                json.dump(stored, f)
+            with patch.object(media.tautulli, "command", command), \
+                 patch.object(media.tautulli, "configured", lambda: True), \
+                 patch.object(media, "MEDIA_EVENTS_FILE", path), \
+                 patch.object(media.httpx, "AsyncClient", _Client):
+                events = asyncio.run(media._fetch_recent_tautulli_media(
+                    now - timedelta(days=7)))
+
+        self.assertEqual([event["subject"] for event in events], ["Dig (2026)"])
+
+    def test_tautulli_connected_with_empty_library_returns_no_events(self):
+        now = datetime.now(timezone.utc)
+        stored = [{
+            "received_at": (now - timedelta(hours=1)).isoformat(),
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Series Request Now Available",
+            "subject": "Dig (2026)",
+        }]
+
+        async def command(client, name, **params):
+            if name == "server_status":
+                return {"connected": True}
+            if name == "get_server_info":
+                return {"pms_identifier": "machine-1"}
+            if name == "get_recently_added":
+                return {"recently_added": []}
+            raise AssertionError(name)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "media_events.json")
+            with open(path, "w") as f:
+                json.dump(stored, f)
+            with patch.object(media.tautulli, "command", command), \
+                 patch.object(media.tautulli, "configured", lambda: True), \
+                 patch.object(media, "MEDIA_EVENTS_FILE", path), \
+                 patch.object(media.httpx, "AsyncClient", _Client):
+                events = asyncio.run(media._fetch_recent_tautulli_media(
+                    now - timedelta(days=7)))
+
+        self.assertEqual(events, [])
+
+    def test_tautulli_direct_episode_row_is_kept_once(self):
+        now = datetime.now(timezone.utc)
+        now_ts = int(now.timestamp())
+        since_ts = int((now - timedelta(days=7)).timestamp())
+        direct = {
+            "media_type": "episode", "rating_key": "26721",
+            "title": "My Wonderful Life", "grandparent_title": "Scrubs (2026)",
+            "grandparent_rating_key": "18528", "parent_media_index": "2",
+            "media_index": "10", "added_at": str(now_ts),
+        }
+        duplicate = dict(direct)
+        too_old = {
+            "media_type": "episode", "rating_key": "26720",
+            "title": "Too Old", "grandparent_title": "Scrubs (2026)",
+            "grandparent_rating_key": "18528", "parent_media_index": "2",
+            "media_index": "9", "added_at": str(since_ts - 1),
+        }
+        calls = []
+
+        async def command(client, name, **params):
+            calls.append((name, dict(params)))
+            if name == "server_status":
+                return {"connected": True}
+            if name == "get_server_info":
+                return {"pms_identifier": "machine-1"}
+            if name == "get_recently_added":
+                if params["media_type"] == "movie":
+                    return {"recently_added": []}
+                return {"recently_added": [
+                    direct,
+                    {"media_type": "season", "rating_key": "scrubs-s2",
+                     "title": "Season 2", "added_at": str(now_ts)},
+                ]}
+            if name == "get_children_metadata":
+                return {"children_list": [duplicate, too_old]}
+            raise AssertionError(name)
+
+        with patch.object(media.tautulli, "command", command), \
+             patch.object(media.tautulli, "configured", lambda: True), \
+             patch.object(media, "MEDIA_EVENTS_FILE", ""), \
+             patch.object(media.httpx, "AsyncClient", _Client):
+            events = asyncio.run(media._fetch_recent_tautulli_media(
+                now - timedelta(days=7)))
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["subject"],
+                         "Scrubs (2026) S02E10 — My Wonderful Life")
+        self.assertEqual(events[0]["rating_key"], "26721")
+        self.assertEqual(events[0]["series_rating_key"], "18528")
+        self.assertFalse(any(
+            name == "get_children_metadata"
+            and params.get("rating_key") == "26721"
+            for name, params in calls))
 
     def _resolve(self, events, library, links_file, web="https://plex.example.test/web"):
         with patch.object(media.tautulli, "command", library.command), \
@@ -263,6 +381,234 @@ class MediaEventTests(unittest.TestCase):
             links = self._resolve([event], library, os.path.join(tmp, "links.json"))
 
         self.assertIn("%2Flibrary%2Fmetadata%2F300", links[event["subject"]])
+
+    def test_plex_link_resolution_links_series_event_to_show(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Series Request Now Available",
+            "subject": "Dig (2026)",
+            "message": "Requested by a viewer",
+            "media": {"tmdbId": "1", "tvdbId": "2"},
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Dig", "year": "2026", "rating_key": "18528"}],
+            movies=[{"title": "Dig", "year": "2026", "rating_key": "26722"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], library, path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F18528",
+                      links[event["subject"]])
+        entry = cache[event["subject"].casefold()]
+        self.assertEqual(entry["rating_key"], "18528")
+        self.assertEqual(entry["series_rating_key"], "")
+        self.assertEqual(entry["media_type"], "show")
+
+    def test_plex_link_resolution_links_movie_event_to_movie(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Movie Request Now Available",
+            "subject": "Dig (2026)",
+            "media": {"tmdbId": "1"},
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Dig", "year": "2026", "rating_key": "18528"}],
+            movies=[{"title": "Dig", "year": "2026", "rating_key": "26722"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], library, path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F26722",
+                      links[event["subject"]])
+        entry = cache[event["subject"].casefold()]
+        self.assertEqual(entry["rating_key"], "26722")
+        self.assertEqual(entry["series_rating_key"], "")
+        self.assertEqual(entry["media_type"], "movie")
+
+    def test_plex_link_resolution_unknown_kind_with_both_is_ambiguous(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Media Request Now Available",
+            "subject": "Dig (2026)",
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Dig", "year": "2026", "rating_key": "18528"}],
+            movies=[{"title": "Dig", "year": "2026", "rating_key": "26722"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], library, path)
+            cache = {}
+            if os.path.exists(path):
+                with open(path) as f:
+                    cache = json.load(f)
+
+        self.assertEqual(links, {})
+        self.assertNotIn(event["subject"].casefold(), cache)
+
+    def test_plex_link_resolution_unknown_kind_with_only_show_links_show(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Media Request Now Available",
+            "subject": "Dig (2026)",
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Dig", "year": "2026", "rating_key": "18528"}],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], library, path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F18528",
+                      links[event["subject"]])
+        self.assertEqual(cache[event["subject"].casefold()]["media_type"],
+                         "show")
+
+    def test_plex_link_resolution_skips_reboot_without_source_year(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Scrubs S02E10 — My Monster",
+            "lookup_title": "Scrubs",
+            "media": {"mediaType": "episode"},
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Scrubs (2026)", "year": "2026",
+                    "rating_key": "18528"}],
+            seasons={"18528": [{"media_type": "season", "media_index": "2",
+                                "rating_key": "18530"}]},
+            episodes={"18530": [{"media_type": "episode",
+                                 "media_index": "10",
+                                 "rating_key": "26721"}]},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], library, path)
+            cache = {}
+            if os.path.exists(path):
+                with open(path) as f:
+                    cache = json.load(f)
+
+        self.assertEqual(links, {})
+        self.assertNotIn(event["subject"].casefold(), cache)
+        self.assertEqual(media._pick_plex_show(
+            [{"title": "Scrubs (2026)", "year": "2026",
+              "rating_key": "18528"}],
+            "Scrubs (2026)", "Scrubs", 2026)["rating_key"], "18528")
+        self.assertEqual(media._pick_plex_show(
+            [{"title": "Scrubs", "year": "2026", "rating_key": "18337"}],
+            "Scrubs (2026)", "Scrubs", 2026)["rating_key"], "18337")
+
+    def test_plex_link_resolution_continues_after_one_title_error(self):
+        first = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        }
+        second = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Movie Download Imported",
+            "subject": "It (2017)",
+            "lookup_title": "It",
+            "media": {"mediaType": "movie"},
+        }
+        third = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Movie Download Imported",
+            "subject": "The Paper (2025)",
+            "lookup_title": "The Paper",
+            "media": {"mediaType": "movie"},
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Scrubs (2026)", "year": "2026",
+                    "rating_key": "18528"}],
+            seasons={"18528": [{"media_type": "season", "media_index": "2",
+                                "rating_key": "18530"}]},
+            episodes={"18530": [{"media_type": "episode",
+                                 "media_index": "10",
+                                 "rating_key": "26721"}]},
+            movies=[{"title": "It", "year": "2017", "rating_key": "300"},
+                    {"title": "The Paper", "year": "2025",
+                     "rating_key": "400"}],
+            fail_query="It",
+            fail_error=media.tautulli.TautulliError,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([first, second, third], library, path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertIn(first["subject"], links)
+        self.assertNotIn(second["subject"], links)
+        self.assertIn(third["subject"], links)
+        self.assertEqual(cache[first["subject"].casefold()]["rating_key"],
+                         "26721")
+        self.assertEqual(cache[third["subject"].casefold()]["rating_key"],
+                         "400")
+
+    def test_plex_link_resolution_stops_on_transport_error(self):
+        first = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        }
+        second = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Movie Download Imported",
+            "subject": "It (2017)",
+            "lookup_title": "It",
+            "media": {"mediaType": "movie"},
+        }
+        third = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Movie Download Imported",
+            "subject": "The Paper (2025)",
+            "lookup_title": "The Paper",
+            "media": {"mediaType": "movie"},
+        }
+        library = _PlexLibrary(
+            shows=[{"title": "Scrubs (2026)", "year": "2026",
+                    "rating_key": "18528"}],
+            seasons={"18528": [{"media_type": "season", "media_index": "2",
+                                "rating_key": "18530"}]},
+            episodes={"18530": [{"media_type": "episode",
+                                 "media_index": "10",
+                                 "rating_key": "26721"}]},
+            movies=[{"title": "It", "year": "2017", "rating_key": "300"},
+                    {"title": "The Paper", "year": "2025",
+                     "rating_key": "400"}],
+            fail_query="It",
+            fail_error=media.httpx.ConnectError,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([first, second, third], library, path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertIn(first["subject"], links)
+        self.assertNotIn(third["subject"], links)
+        self.assertEqual(cache[first["subject"].casefold()]["rating_key"],
+                         "26721")
+        self.assertNotIn(third["subject"].casefold(), cache)
+        queries = [
+            params.get("query") for name, params in library.calls
+            if name == "search"
+        ]
+        self.assertNotIn("The Paper", queries)
 
     def test_plex_link_resolution_fetches_each_season_once(self):
         subjects = [
