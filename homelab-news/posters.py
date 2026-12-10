@@ -1,9 +1,10 @@
-"""Attach the lead addition's Jellyfin poster to the library card.
+"""Attach the lead addition's Plex poster to the library card.
 
-Posters are cached under ``IMAGE_DIR/posters`` keyed by the Jellyfin item id, so
-later cycles reuse a downloaded image without contacting Jellyfin.  The producer
-never raises: an unresolved lead addition or an unreachable server leaves the
-card text-only instead of showing an older title's poster.
+Posters are fetched from Tautulli's ``pms_image_proxy`` and cached under
+``IMAGE_DIR/posters`` keyed by Plex rating key, so later cycles reuse a
+downloaded image without contacting Tautulli.  The producer never raises: an
+unresolved lead addition or an unreachable server leaves the card text-only
+instead of showing an older title's poster.
 """
 
 import hashlib
@@ -12,29 +13,43 @@ import os
 
 import httpx
 
-from config import IMAGE_DIR, JELLYFIN_KEY, JELLYFIN_URL, MEDIA_LINKS_FILE
-from homelab_news.jellyfin import authorization_headers as jellyfin_auth_headers
+from config import IMAGE_DIR, MEDIA_LINKS_FILE
+from homelab_news import tautulli
 from storage import load_json, save_bytes
 
 log = logging.getLogger(__name__)
 
 LIBRARY_SOURCE = "seerr-library-additions"
-POSTER_MAX_WIDTH = 512
-POSTER_QUALITY = 90
+POSTER_WIDTH = 512
+POSTER_HEIGHT = 768
 
 
-def _item_id(event: dict, cache: dict) -> str:
-    """Return the Jellyfin item id for EVENT, consulting the link cache."""
-    item_id = str(event.get("item_id") or "").strip()
-    if item_id:
-        return item_id
-    subject = str(event.get("subject") or "").strip().casefold()
-    if not subject:
+def _media_type(event: dict, cached: dict | None) -> str:
+    """Return EVENT's media type, falling back to the cached entry's."""
+    media_type = str((event.get("media") or {}).get("mediaType") or "").strip().lower()
+    if not media_type and isinstance(cached, dict):
+        media_type = str(cached.get("media_type") or "").strip().lower()
+    return media_type
+
+
+def _poster_target(event: dict, cache: dict) -> str:
+    """Return the Plex rating key whose poster represents EVENT, or "".
+
+    The event's own keys win; otherwise the link cache supplies them.  An
+    episode uses its series' key so the poster shows the series, not a frame.
+    """
+    if event.get("rating_key"):
+        key = str(event.get("rating_key")).strip()
+        if _media_type(event, None) == "episode":
+            key = str(event.get("series_rating_key") or "").strip()
+        return key
+
+    cached = cache.get(str(event.get("subject") or "").strip().casefold())
+    if not isinstance(cached, dict) or cached.get("source") != "plex":
         return ""
-    cached = cache.get(subject)
-    if isinstance(cached, dict):
-        return str(cached.get("item_id") or "").strip()
-    return ""
+    if _media_type(event, cached) == "episode":
+        return str(cached.get("series_rating_key") or "").strip()
+    return str(cached.get("rating_key") or "").strip()
 
 
 def _lead_event(media_events: list[dict]) -> dict | None:
@@ -61,49 +76,19 @@ def _poster_alt(event: dict) -> str:
     return f"Poster: {title}"
 
 
-def _poster_name(item_id: str) -> str:
-    """Return the cache filename for ITEM_ID."""
-    return hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:20] + ".jpg"
+def _poster_name(rating_key: str) -> str:
+    """Return the cache filename for RATING_KEY."""
+    digest = hashlib.sha256(("plex:" + rating_key).encode("utf-8")).hexdigest()[:20]
+    return digest + ".jpg"
 
 
-async def _fetch_poster(client: httpx.AsyncClient, item_id: str) -> bytes | None:
-    """Download ITEM_ID's poster (an episode uses its series'), or None if unusable.
-
-    Raises httpx.TransportError when Jellyfin cannot be reached.
-    """
-    headers = jellyfin_auth_headers(JELLYFIN_KEY)
-    response = await client.get(
-        f"{JELLYFIN_URL}/Items", params={"Ids": item_id}, headers=headers)
-    if response.status_code != 200:
-        log.warning("Jellyfin item lookup for %s returned HTTP %s", item_id, response.status_code)
-        return None
-    try:
-        payload = response.json()
-    except ValueError:
-        log.warning("Jellyfin item lookup for %s returned invalid JSON", item_id)
-        return None
-    items = payload.get("Items") if isinstance(payload, dict) else None
-    item = items[0] if isinstance(items, list) and items else None
-    if not isinstance(item, dict):
-        log.warning("Jellyfin item %s not found; trying the next addition", item_id)
-        return None
-
-    target = item_id
-    if str(item.get("Type") or "").lower() == "episode":
-        target = str(item.get("SeriesId") or "").strip() or item_id
-    image = await client.get(
-        f"{JELLYFIN_URL}/Items/{target}/Images/Primary",
-        params={"maxWidth": POSTER_MAX_WIDTH, "quality": POSTER_QUALITY}, headers=headers)
-    content_type = image.headers.get("content-type", "").lower()
-    if image.status_code != 200 or not content_type.startswith("image/") or not image.content:
-        log.warning("Jellyfin poster for item %s was unusable (HTTP %s, %s)",
-                    target, image.status_code, content_type or "no content type")
-        return None
-    return image.content
+async def _fetch_poster(client: httpx.AsyncClient, rating_key: str) -> bytes | None:
+    """Download RATING_KEY's poster as JPEG, or None if there is none."""
+    return await tautulli.image(client, rating_key, POSTER_WIDTH, POSTER_HEIGHT)
 
 
 async def attach_poster(articles: list[dict], media_events: list[dict]) -> None:
-    """Attach one cached-or-fetched Jellyfin poster to the library card.
+    """Attach one cached-or-fetched Plex poster to the library card.
 
     Never raises: failures are logged and leave the card unchanged.
     """
@@ -118,7 +103,7 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
                  if article.get("source") == LIBRARY_SOURCE), None)
     if card is None or card.get("image"):
         return
-    if not JELLYFIN_URL or not JELLYFIN_KEY:
+    if not tautulli.configured():
         return
 
     event = _lead_event(media_events)
@@ -127,21 +112,21 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
     cache = load_json(MEDIA_LINKS_FILE) or {}
     if not isinstance(cache, dict):
         cache = {}
-    item_id = _item_id(event, cache)
-    if not item_id:
+    rating_key = _poster_target(event, cache)
+    if not rating_key:
         # No poster for the lead addition: an older title's poster would
         # misrepresent the card, so leave it text-only.
         return
 
     poster_dir = os.path.join(IMAGE_DIR, "posters")
-    name = _poster_name(item_id)
+    name = _poster_name(rating_key)
     path = os.path.join(poster_dir, name)
     if not os.path.isfile(path):
         async with httpx.AsyncClient(timeout=10) as client:
             try:
-                image = await _fetch_poster(client, item_id)
+                image = await _fetch_poster(client, rating_key)
             except httpx.TransportError as error:
-                log.warning("Jellyfin unreachable; leaving the library card text-only: %s", error)
+                log.warning("Tautulli unreachable; leaving the library card text-only: %s", error)
                 return
         if image is None:
             return
