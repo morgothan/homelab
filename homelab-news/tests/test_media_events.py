@@ -17,230 +17,374 @@ import web
 import webhooks
 
 
+class _Client:
+    """Stand-in httpx.AsyncClient; Tautulli calls are patched out in tests."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        pass
+
+
+class _PlexLibrary:
+    """Fake Tautulli command handler backed by a small Plex library."""
+
+    def __init__(self, shows=(), seasons=None, episodes=None, movies=(), fail_query=""):
+        self.shows = list(shows)
+        self.movies = list(movies)
+        self.seasons = seasons or {}
+        self.episodes = episodes or {}
+        self.fail_query = fail_query
+        self.calls = []
+
+    async def command(self, client, name, **params):
+        self.calls.append((name, dict(params)))
+        if name == "get_server_info":
+            return {"pms_identifier": "machine-1"}
+        if name == "search":
+            query = str(params.get("query") or "")
+            if self.fail_query and query.casefold() == self.fail_query.casefold():
+                raise RuntimeError("Tautulli search failed")
+            key = query.casefold()
+            return {"results_list": {
+                "show": [r for r in self.shows if key in r["title"].casefold()],
+                "movie": [r for r in self.movies if key in r["title"].casefold()],
+            }}
+        if name == "get_children_metadata":
+            source = self.seasons if params.get("media_type") == "show" else self.episodes
+            rows = source.get(str(params.get("rating_key")), [])
+            return {"children_list": [dict(row) for row in rows]}
+        raise AssertionError(name)
+
+
 class MediaEventTests(unittest.TestCase):
-    def test_jellyfin_episode_link_uses_full_episode_identity(self):
-        class Response:
-            def __init__(self, payload):
-                self.payload = payload
-
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return self.payload
-
-        class Client:
-            search_params = None
-
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def get(self, url, **kwargs):
-                if url.endswith("/System/Info"):
-                    return Response({"Id": "server-1"})
-                Client.search_params = kwargs["params"]
-                return Response({"Items": [
-                    {"Id": "special", "Type": "Episode", "Name": "NOVA",
-                     "SeriesName": "NOVA", "ParentIndexNumber": 0,
-                     "IndexNumber": 15},
-                    {"Id": "episode-1", "Type": "Episode",
-                     "Name": "Athens: Birth of Democracy", "SeriesName": "NOVA",
-                     "ParentIndexNumber": 53, "IndexNumber": 8},
-                ]})
-
-        event = {
-            "event": "Episode Download Imported",
-            "subject": "NOVA S53E08 — Athens: Birth of Democracy",
-            "lookup_title": "NOVA",
-            "media": {"mediaType": "episode"},
-        }
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(media, "MEDIA_LINKS_FILE", os.path.join(tmp, "links.json")), \
-             patch.object(media, "JELLYFIN_URL", "http://jellyfin"), \
-             patch.object(media, "JELLYFIN_KEY", "key"), \
-             patch.object(media, "JELLYFIN_WEB_URL", "https://watch.example"), \
-             patch.object(media.httpx, "AsyncClient", Client):
-            links = asyncio.run(media.resolve_jellyfin_links([event]))
-
-        self.assertEqual(Client.search_params["SearchTerm"], "Athens: Birth of Democracy")
-        self.assertIn("id=episode-1", links[event["subject"]])
-
-    def test_jellyfin_episode_link_matches_series_year_suffix(self):
-        class Response:
-            def __init__(self, payload):
-                self.payload = payload
-
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return self.payload
-
-        class Client:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def get(self, url, **kwargs):
-                if url.endswith("/System/Info"):
-                    return Response({"Id": "server-1"})
-                term = kwargs.get("params", {}).get("SearchTerm", "")
-                if term == "My Wonderful Life":
-                    return Response({"Items": [
-                        {"Id": "old-scrubs", "Type": "Episode", "Name": "My Wonderful Life",
-                         "SeriesName": "Scrubs", "ProductionYear": 2001,
-                         "ParentIndexNumber": 2, "IndexNumber": 10},
-                        {"Id": "new-scrubs", "Type": "Episode", "Name": "My Wonderful Life",
-                         "SeriesName": "Scrubs", "ProductionYear": 2026,
-                         "ParentIndexNumber": 2, "IndexNumber": 10},
-                    ]})
-                return Response({"Items": []})
-
-        event = {
-            "event": "Episode Download Imported",
-            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
-            "lookup_title": "Scrubs (2026)",
-            "media": {"mediaType": "episode"},
-        }
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(media, "MEDIA_LINKS_FILE", os.path.join(tmp, "links.json")), \
-             patch.object(media, "JELLYFIN_URL", "http://jellyfin"), \
-             patch.object(media, "JELLYFIN_KEY", "key"), \
-             patch.object(media, "JELLYFIN_WEB_URL", "https://watch.example"), \
-             patch.object(media.httpx, "AsyncClient", Client):
-            links = asyncio.run(media.resolve_jellyfin_links([event]))
-
-        self.assertEqual(links[event["subject"]],
-                         "https://watch.example/web/#/details?id=new-scrubs"
-                         "&serverId=server-1")
-
-    def test_jellyfin_episode_link_finds_series_by_stripped_year(self):
-        class Response:
-            def __init__(self, payload):
-                self.payload = payload
-
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return self.payload
-
-        class Client:
-            search_terms = []
-
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def get(self, url, **kwargs):
-                if url.endswith("/System/Info"):
-                    return Response({"Id": "server-1"})
-                if url.endswith("/Episodes"):
-                    return Response({"Items": [
-                        {"Id": "new-episode", "Type": "Episode",
-                         "Name": "My Wonderful Life", "SeriesName": "Scrubs",
-                         "ProductionYear": 2026, "ParentIndexNumber": 2,
-                         "IndexNumber": 10},
-                    ]})
-                term = kwargs.get("params", {}).get("SearchTerm", "")
-                Client.search_terms.append(term)
-                if term == "Scrubs":
-                    return Response({"Items": [
-                        {"Id": "old-series", "Type": "Series", "Name": "Scrubs",
-                         "ProductionYear": 2001},
-                        {"Id": "new-series", "Type": "Series", "Name": "Scrubs",
-                         "ProductionYear": 2026},
-                    ]})
-                return Response({"Items": []})
-
-        event = {
-            "event": "Episode Download Imported",
-            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
-            "lookup_title": "Scrubs (2026)",
-            "media": {"mediaType": "episode"},
-        }
-        with tempfile.TemporaryDirectory() as tmp, \
-             patch.object(media, "MEDIA_LINKS_FILE", os.path.join(tmp, "links.json")), \
-             patch.object(media, "JELLYFIN_URL", "http://jellyfin"), \
-             patch.object(media, "JELLYFIN_KEY", "key"), \
-             patch.object(media, "JELLYFIN_WEB_URL", "https://watch.example"), \
-             patch.object(media.httpx, "AsyncClient", Client):
-            links = asyncio.run(media.resolve_jellyfin_links([event]))
-
-        self.assertIn("Scrubs", Client.search_terms)
-        self.assertNotIn("Scrubs (2026)", Client.search_terms)
-        self.assertEqual(links[event["subject"]],
-                         "https://watch.example/web/#/details?id=new-episode"
-                         "&serverId=server-1")
-
-    def test_jellyfin_recent_items_include_movies_and_episodes(self):
+    def test_tautulli_recent_items_include_movies_and_episodes(self):
         now = datetime.now(timezone.utc)
+        now_ts = int(now.timestamp())
+        since_ts = int((now - timedelta(days=7)).timestamp())
 
-        class Response:
-            def __init__(self, payload):
-                self.payload = payload
+        async def command(client, name, **params):
+            if name == "get_server_info":
+                return {"pms_identifier": "machine-1"}
+            if name == "get_recently_added" and params["media_type"] == "movie":
+                return {"recently_added": [
+                    {"media_type": "movie", "rating_key": "26722", "title": "It",
+                     "year": "2017", "added_at": str(now_ts - 1)},
+                    {"media_type": "movie", "rating_key": "1",
+                     "title": "Old Movie", "year": "1999",
+                     "added_at": str(since_ts - 1)},
+                    {"media_type": "movie", "rating_key": "2",
+                     "title": "Future Movie", "year": "2030",
+                     "added_at": str(now_ts + 60)},
+                ]}
+            if name == "get_recently_added":
+                return {"recently_added": [
+                    {"media_type": "season", "rating_key": "scrubs-s2",
+                     "title": "Season 2", "added_at": str(now_ts)},
+                ]}
+            if name == "get_children_metadata":
+                return {"children_list": [
+                    {"media_type": "episode", "rating_key": "26721",
+                     "title": "My Wonderful Life", "grandparent_title": "Scrubs (2026)",
+                     "grandparent_rating_key": "18528",
+                     "parent_media_index": "2", "media_index": "10",
+                     "added_at": str(now_ts)},
+                    {"media_type": "episode", "rating_key": "26720",
+                     "title": "Too Old", "grandparent_title": "Scrubs (2026)",
+                     "grandparent_rating_key": "18528",
+                     "parent_media_index": "2", "media_index": "9",
+                     "added_at": str(since_ts - 1)},
+                ]}
+            raise AssertionError(name)
 
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return self.payload
-
-        class Client:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *args):
-                pass
-
-            async def get(self, url, **kwargs):
-                if url.endswith("/System/Info"):
-                    return Response({"Id": "server-1"})
-                return Response({"Items": [
-                    {"Id": "movie-1", "Type": "Movie", "Name": "Backrooms",
-                     "ProductionYear": 2026, "DateCreated": now.isoformat()},
-                    {"Id": "episode-1", "Type": "Episode", "Name": "Gray Goo",
-                     "SeriesName": "Silo", "ParentIndexNumber": 3, "IndexNumber": 8,
-                     "DateCreated": (now - timedelta(days=1)).isoformat()},
-                    {"Id": "old", "Type": "Movie", "Name": "Old Movie",
-                     "DateCreated": (now - timedelta(days=8)).isoformat()},
-                ]})
-
-        with patch.object(media, "JELLYFIN_URL", "http://jellyfin"), \
-             patch.object(media, "JELLYFIN_KEY", "key"), \
+        with patch.object(media.tautulli, "command", command), \
+             patch.object(media.tautulli, "configured", lambda: True), \
              patch.object(media, "RADARR_URL", ""), \
              patch.object(media, "RADARR_API_KEY", ""), \
              patch.object(media, "SONARR_URL", ""), \
              patch.object(media, "SONARR_API_KEY", ""), \
              patch.object(media, "SEERR_SETTINGS_FILE", ""), \
-             patch.object(media.httpx, "AsyncClient", Client):
-            events = asyncio.run(media.fetch_recent_media(now - timedelta(days=7)))
+             patch.object(media.httpx, "AsyncClient", _Client):
+            events = asyncio.run(
+                media.fetch_recent_media(now - timedelta(days=7)))
 
-        self.assertEqual(
-            [event["subject"] for event in events],
-            ["Backrooms (2026)", "Silo S03E08 — Gray Goo"],
+        self.assertEqual([event["subject"] for event in events], [
+            "Scrubs (2026) S02E10 — My Wonderful Life",
+            "It (2017)",
+        ])
+        self.assertEqual(events[0]["lookup_title"], "Scrubs (2026)")
+        self.assertEqual(events[0]["media"], {"mediaType": "episode"})
+        self.assertEqual(events[0]["rating_key"], "26721")
+        self.assertEqual(events[0]["series_rating_key"], "18528")
+        self.assertEqual(events[1]["lookup_title"], "It")
+        self.assertEqual(events[1]["media"], {"mediaType": "movie"})
+        self.assertEqual(events[1]["rating_key"], "26722")
+        self.assertEqual(events[1]["series_rating_key"], "")
+        for event in events:
+            self.assertEqual(event["machine_id"], "machine-1")
+            self.assertEqual(event["notification_type"], "MEDIA_AVAILABLE")
+            datetime.fromisoformat(event["received_at"])
+        self.assertEqual(media.library_addition_titles(events), [
+            "Scrubs (2026) S02E10 — My Wonderful Life",
+            "It (2017)",
+        ])
+
+    def _resolve(self, events, library, links_file, web="https://plex.example.test/web"):
+        with patch.object(media.tautulli, "command", library.command), \
+             patch.object(media.tautulli, "configured", lambda: True), \
+             patch.object(media, "PLEX_WEB_URL", web), \
+             patch.object(media, "MEDIA_LINKS_FILE", links_file), \
+             patch.object(media.httpx, "AsyncClient", _Client):
+            return asyncio.run(media.resolve_plex_links(events))
+
+    def _scrubs_library(self):
+        return _PlexLibrary(
+            shows=[
+                {"title": "Scrubs", "year": "2001", "rating_key": "18337"},
+                {"title": "Scrubs (2026)", "year": "2026", "rating_key": "18528"},
+            ],
+            seasons={
+                "18337": [{"media_type": "season", "title": "Season 2",
+                           "media_index": "2", "rating_key": "18338"}],
+                "18528": [{"media_type": "season", "title": "Season 2",
+                           "media_index": "2", "rating_key": "18530"}],
+            },
+            episodes={
+                "18338": [{"media_type": "episode", "title": "My Wonderful Life",
+                           "media_index": "10", "rating_key": "18373"}],
+                "18530": [{"media_type": "episode", "title": "My Wonderful Life",
+                           "media_index": "10", "rating_key": "26721"}],
+            },
         )
-        self.assertEqual(events[0]["item_id"], "movie-1")
-        self.assertEqual(events[0]["server_id"], "server-1")
+
+    def test_plex_link_resolution_matches_year_suffixed_series(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], self._scrubs_library(), path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertEqual(links[event["subject"]], (
+            "https://plex.example.test/web/index.html#!/server/machine-1"
+            "/details?key=%2Flibrary%2Fmetadata%2F26721"))
+        entry = cache[event["subject"].casefold()]
+        self.assertEqual(entry["source"], "plex")
+        self.assertEqual(entry["rating_key"], "26721")
+        self.assertEqual(entry["series_rating_key"], "18528")
+        self.assertEqual(entry["machine_id"], "machine-1")
+        self.assertEqual(entry["media_type"], "episode")
+
+    def test_plex_link_resolution_keeps_unsuffixed_series_separate(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Scrubs S02E10 — My Monster",
+            "lookup_title": "Scrubs",
+            "media": {"mediaType": "episode"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            links = self._resolve([event], self._scrubs_library(),
+                                  os.path.join(tmp, "links.json"))
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F18373", links[event["subject"]])
+
+    def test_plex_link_resolution_strips_year_when_plex_omits_it(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "The Paper (2025) S01E01 — Pilot",
+            "lookup_title": "The Paper (2025)",
+            "media": {"mediaType": "episode"},
+        }
+        seasons = {"200": [{"media_type": "season", "media_index": "1",
+                            "rating_key": "201"}]}
+        episodes = {"201": [{"media_type": "episode", "media_index": "1",
+                             "rating_key": "202"}]}
+        matching = _PlexLibrary(
+            shows=[{"title": "The Paper", "year": "2025", "rating_key": "200"}],
+            seasons=seasons, episodes=episodes)
+        other_year = _PlexLibrary(
+            shows=[{"title": "The Paper", "year": "1994", "rating_key": "300"}],
+            seasons={"300": [{"media_type": "season", "media_index": "1",
+                              "rating_key": "301"}]},
+            episodes={"301": [{"media_type": "episode", "media_index": "1",
+                               "rating_key": "302"}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            links = self._resolve([event], matching, os.path.join(tmp, "a.json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            skipped = self._resolve([event], other_year,
+                                    os.path.join(tmp, "b.json"))
+
+        self.assertIn("202", links[event["subject"]])
+        self.assertEqual(skipped, {})
+
+    def test_plex_link_resolution_matches_movie_title_and_year(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "It (2017)",
+            "lookup_title": "It",
+            "media": {"mediaType": "movie"},
+        }
+        library = _PlexLibrary(movies=[
+            {"title": "It's a Wonderful Life", "year": "1946",
+             "rating_key": "301"},
+            {"title": "It", "year": "2017", "rating_key": "300"},
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            links = self._resolve([event], library, os.path.join(tmp, "links.json"))
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F300", links[event["subject"]])
+
+    def test_plex_link_resolution_uses_subject_year_for_movies(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "It (2017)",
+            "lookup_title": "It",
+            "media": {"mediaType": "movie"},
+        }
+        library = _PlexLibrary(movies=[
+            {"title": "It", "year": "1990", "rating_key": "302"},
+            {"title": "It", "year": "2017", "rating_key": "300"},
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            links = self._resolve([event], library, os.path.join(tmp, "links.json"))
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F300", links[event["subject"]])
+
+    def test_plex_link_resolution_fetches_each_season_once(self):
+        subjects = [
+            "Scrubs (2026) S02E10 — My Wonderful Life",
+            "Scrubs (2026) S02E11 — My Nightingale",
+            "Scrubs (2026) S02E12 — My New Old Friend",
+        ]
+        events = [{
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": subject,
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        } for subject in subjects]
+        library = _PlexLibrary(
+            shows=[{"title": "Scrubs (2026)", "year": "2026",
+                    "rating_key": "18528"}],
+            seasons={"18528": [{"media_type": "season", "media_index": "2",
+                                "rating_key": "18530"}]},
+            episodes={"18530": [
+                {"media_type": "episode", "media_index": "10",
+                 "rating_key": "26721"},
+                {"media_type": "episode", "media_index": "11",
+                 "rating_key": "26723"},
+                {"media_type": "episode", "media_index": "12",
+                 "rating_key": "26724"},
+            ]},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            links = self._resolve(events, library, os.path.join(tmp, "links.json"))
+
+        names = [name for name, _ in library.calls]
+        self.assertEqual(names.count("search"), 1)
+        self.assertEqual(names.count("get_children_metadata"), 2)
+        self.assertEqual(len(links), 3)
+
+    def test_plex_link_resolution_saves_progress_on_failure(self):
+        first = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Scrubs (2026) S02E10 — My Wonderful Life",
+            "lookup_title": "Scrubs (2026)",
+            "media": {"mediaType": "episode"},
+        }
+        second = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "It (2017)",
+            "lookup_title": "It",
+            "media": {"mediaType": "movie"},
+        }
+        library = self._scrubs_library()
+        library.fail_query = "It"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([first, second], library, path)
+            with open(path) as f:
+                cache = json.load(f)
+
+        self.assertIn(first["subject"], links)
+        self.assertNotIn(second["subject"], links)
+        self.assertEqual(cache[first["subject"].casefold()]["rating_key"], "26721")
+
+    def test_plex_link_resolution_leaves_unmatched_title_uncached(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Unknown Show (2020) S01E01 — Pilot",
+            "lookup_title": "Unknown Show (2020)",
+            "media": {"mediaType": "episode"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            links = self._resolve([event], _PlexLibrary(), path)
+            cache = {}
+            if os.path.exists(path):
+                with open(path) as f:
+                    cache = json.load(f)
+
+        self.assertEqual(links, {})
+        self.assertNotIn(event["subject"].casefold(), cache)
+
+    def test_plex_link_resolution_ignores_jellyfin_cache_entries(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Movie",
+            "lookup_title": "Movie",
+            "media": {"mediaType": "movie"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            with open(path, "w") as f:
+                json.dump({"movie": {"item_id": "old", "server_id": "srv"}}, f)
+            links = self._resolve([event], _PlexLibrary(), path)
+
+        self.assertEqual(links, {})
+
+    def test_plex_link_resolution_uses_cache_when_tautulli_unconfigured(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Movie",
+            "lookup_title": "Movie",
+            "media": {"mediaType": "movie"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            with open(path, "w") as f:
+                json.dump({
+                    "movie": {"source": "plex", "rating_key": "26722",
+                              "series_rating_key": "", "machine_id": "m1",
+                              "media_type": "movie"},
+                }, f)
+            with patch.object(media.tautulli, "configured", lambda: False), \
+                 patch.object(media, "PLEX_WEB_URL", "https://plex.example.test/web"), \
+                 patch.object(media, "MEDIA_LINKS_FILE", path):
+                links = asyncio.run(media.resolve_plex_links([event]))
+
+        self.assertEqual(links[event["subject"]], (
+            "https://plex.example.test/web/index.html#!/server/m1"
+            "/details?key=%2Flibrary%2Fmetadata%2F26722"))
 
     def test_arr_history_excludes_upgrades_and_deduplicates_redownloads(self):
         now = datetime.now(timezone.utc)
@@ -386,7 +530,7 @@ class MediaEventTests(unittest.TestCase):
             path = os.path.join(tmp, "recent_media.json")
             with patch.object(media, "RECENT_MEDIA_FILE", path), \
                  patch.object(media, "fetch_recent_media", return_value=events) as fetch, \
-                 patch.object(media, "resolve_jellyfin_links",
+                 patch.object(media, "resolve_plex_links",
                               return_value={"Movie": "https://jellyfin/item"}):
                 asyncio.run(media.refresh_recent_media())
             with open(path) as f:

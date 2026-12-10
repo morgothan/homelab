@@ -34,7 +34,7 @@ from charts import attach_charts
 from containers import get_container_status_async
 from hindsight import hindsight_recall, hindsight_targeted_recall
 from homelab_news.collectors.monitoring import (
-    check_beszel, check_jellystat, check_kopia, check_oom, check_prometheus,
+    check_beszel, check_plex, check_kopia, check_oom, check_prometheus,
 )
 from llm import (
     generate_articles, llm_analysis, _redact_messages, _load_context,
@@ -173,7 +173,7 @@ async def generate_newspaper(
     prometheus: Optional[dict] = None,
     kopia: Optional[dict] = None,
     beszel: Optional[dict] = None,
-    jellystat: Optional[dict] = None,
+    plex_stats: Optional[dict] = None,
     asn_suggestions: Optional[list[dict]] = None,
     media_events: Optional[list[dict]] = None,
     correlations: Optional[list[dict]] = None,
@@ -232,7 +232,7 @@ async def generate_newspaper(
         _fmt_section(kopia,      "BACKUP ALERTS:"),
         _fmt_section(beszel,     "HOST ALERTS:"),
         _fmt_section(oom,        "MEMORY-KILL ALERTS:", "MEMORY-KILL STATUS:"),
-        _fmt_section(jellystat,  "JELLYFIN ALERTS:", "JELLYFIN ACTIVITY:"),
+        _fmt_section(plex_stats,  "PLEX ALERTS:", "PLEX ACTIVITY:"),
     ]:
         if block:
             lines.append(block)
@@ -321,7 +321,7 @@ async def generate_newspaper(
         "    Public Safety    — security attacks, IP bans, scanner activity\n"
         "    Weather          — UPS/power events, system performance\n"
         "    City Archives    — backup and storage health\n"
-        "    Arts & Entertainment — Sonarr, Radarr, Jellystat, Jellyfin, media pipeline\n"
+        "    Arts & Entertainment — Sonarr, Radarr, Plex, media pipeline\n"
         "    Public Works     — DNS, networking, Traefik configuration\n"
         "  Default to City Hall if unsure.\n"
         "- Output ONLY a valid JSON array. No markdown fences, no explanation, no preamble.\n"
@@ -448,7 +448,7 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
     })
 
     (docker_issues, loki_issues, (bans, probes),
-     prometheus, kopia, beszel, oom, jellystat) = await asyncio.gather(
+     prometheus, kopia, beszel, oom, plex_stats) = await asyncio.gather(
         check_docker_logs(since_ts=since_ts) if features.docker else disabled([]),
         check_loki(start=since) if features.loki else disabled(disabled_loki),
         check_fail2ban_bans() if features.security else disabled(([], [])),
@@ -456,7 +456,7 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
         check_kopia() if features.backups else disabled({}),
         check_beszel() if features.host_monitoring else disabled({}),
         check_oom() if features.host_monitoring else disabled({}),
-        check_jellystat() if features.media else disabled({}),
+        check_plex() if features.media else disabled({}),
     )
     loki_collection = getattr(loki_issues, "metadata", {
         "collection_complete": True,
@@ -550,7 +550,7 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
     loki_analysis   = await llm_analysis(loki_issues,   "network/syslog (from Loki)")
     newspaper = await generate_newspaper(
         docker_issues, loki_issues, update_hosts, unhealthy_names,
-        bans, probes, prometheus, kopia, beszel, jellystat, asn_suggestions, media_events,
+        bans, probes, prometheus, kopia, beszel, plex_stats, asn_suggestions, media_events,
         correlations, targeted_history, operational_alert, oom=oom,
     )
     log.info("run_news_cycle complete: %d articles, %d bans",

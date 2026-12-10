@@ -135,7 +135,7 @@ class VllmVersionTests(unittest.IsolatedAsyncioTestCase):
 
 
 _CHECKS = [
-    "check_proxmox_apt", "check_pve_lxc_status", "check_adguard_update", "check_jellyfin_update",
+    "check_proxmox_apt", "check_pve_lxc_status", "check_adguard_update",
     "check_truenas_apps", "check_homeassistant_update", "check_truenas_update", "check_beszel_update",
     "check_inference_update", "check_spark_apt", "check_traefik_plugins",
 ]
@@ -164,7 +164,7 @@ class RunHomelabChecksTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_results_keyed(self):
         mocks, sources = await self.run_checks()
         self.assertEqual(list(sources), [
-            "proxmox", "proxmox_lxc", "adguard_home", "adguard_kids", "jellyfin", "truenas",
+            "proxmox", "proxmox_lxc", "adguard_home", "adguard_kids", "truenas",
             "home_assistant", "truenas_system", "beszel", "inference", "dgx_spark", "dgx_spark_2",
             "traefik_plugins",
         ])
@@ -176,13 +176,13 @@ class RunHomelabChecksTests(unittest.IsolatedAsyncioTestCase):
     async def test_raising_check_surfaces_as_error_source_and_is_logged(self):
         boom = AsyncMock(side_effect=RuntimeError("boom"))
         with self.assertLogs(updates.log, level="ERROR") as logs:
-            _, sources = await self.run_checks({"check_jellyfin_update": boom})
-        self.assertEqual(sources["jellyfin"]["status"], "error")
-        self.assertTrue(sources["jellyfin"]["error"])
-        self.assertEqual(sources["jellyfin"]["updates"], [])
+            _, sources = await self.run_checks({"check_truenas_apps": boom})
+        self.assertEqual(sources["truenas"]["status"], "error")
+        self.assertTrue(sources["truenas"]["error"])
+        self.assertEqual(sources["truenas"]["updates"], [])
         self.assertIn("proxmox", sources)
         self.assertIn("traefik_plugins", sources)
-        self.assertTrue(any("jellyfin" in m for m in logs.output))
+        self.assertTrue(any("truenas" in m for m in logs.output))
 
 
 class _CheckBase(unittest.IsolatedAsyncioTestCase):
@@ -313,23 +313,6 @@ class HttpCheckTests(_CheckBase):
         with _patch_http(lambda req: httpx.Response(500)):
             result = await updates.check_adguard_update("http://dns.example.test", "AdGuard")
         self.assertEqual((result["status"], result["updates"]), ("error", []))
-
-    async def test_jellyfin_numeric_compare(self):
-        handler = lambda req: httpx.Response(200, json={"Version": "12.0.0"})  # noqa: E731
-        with patch.object(updates, "JELLYFIN_URL", "http://jf.example.test"), \
-             patch.object(updates, "JELLYFIN_KEY", "fake-key"), _patch_http(handler):
-            with _release("v12.0"):
-                self.assertEqual((await updates.check_jellyfin_update())["updates"], [])
-            with _release("v12.1.0"):
-                result = await updates.check_jellyfin_update()
-        self.assertEqual(result["updates"][0]["new_version"], "12.1.0")
-
-    async def test_jellyfin_unconfigured_and_down(self):
-        with patch.object(updates, "JELLYFIN_URL", ""), patch.object(updates, "JELLYFIN_KEY", ""):
-            self.assertEqual((await updates.check_jellyfin_update())["status"], "error")
-        with patch.object(updates, "JELLYFIN_URL", "http://jf.example.test"), \
-             patch.object(updates, "JELLYFIN_KEY", "fake-key"), _patch_http(lambda r: httpx.Response(503)):
-            self.assertEqual((await updates.check_jellyfin_update())["status"], "error")
 
     async def test_homeassistant(self):
         handler = lambda req: httpx.Response(200, json={"version": "2026.11.1"})  # noqa: E731

@@ -1,8 +1,8 @@
 """Media-domain operations and the hourly recent-media snapshot worker.
 
 The first half of this module is the portable media domain: Seerr event loading,
-Radarr/Sonarr/Jellyfin recent-media discovery, library-addition article assembly,
-and Jellyfin link resolution. The second half is the supervisord ``media`` worker
+Radarr/Sonarr/Tautulli recent-media discovery, library-addition article assembly,
+and Plex link resolution. The second half is the supervisord ``media`` worker
 that refreshes the Entertainment page's recent-media snapshot once per hour.
 """
 
@@ -16,11 +16,10 @@ from typing import Optional
 import httpx
 
 from config import (
-    JELLYFIN_KEY, JELLYFIN_URL, JELLYFIN_WEB_URL,
-    MEDIA_EVENTS_FILE, MEDIA_LINKS_FILE, RADARR_API_KEY, RADARR_URL,
+    MEDIA_EVENTS_FILE, MEDIA_LINKS_FILE, PLEX_WEB_URL, RADARR_API_KEY, RADARR_URL,
     RECENT_MEDIA_FILE, SEERR_SETTINGS_FILE, SONARR_API_KEY, SONARR_URL,
 )
-from homelab_news.jellyfin import authorization_headers as jellyfin_auth_headers
+from homelab_news import tautulli
 from storage import load_json, save_json
 from runtime import configure_logging
 
@@ -42,12 +41,12 @@ def _split_year(title: str) -> tuple[str, Optional[int]]:
     return match.group("title").strip(), int(match.group("year"))
 
 
-def _year_matches(item: dict, year: Optional[int]) -> bool:
-    """Return True when ITEM's year is absent or equals YEAR."""
-    if year is None:
-        return True
-    item_year = item.get("ProductionYear")
-    return item_year is None or item_year == year
+def _int_or_none(value: object) -> Optional[int]:
+    """Convert a Tautulli number string to int, treating junk as unknown."""
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def load_media_events(since: datetime) -> list[dict]:
@@ -67,78 +66,120 @@ def load_media_events(since: datetime) -> list[dict]:
     return recent
 
 
-def _jellyfin_item_subject(item: dict) -> str:
-    """Return a human-readable title for a Jellyfin movie or episode."""
-    name = str(item.get("Name") or "Untitled").strip()
-    if item.get("Type") == "Episode":
-        series = str(item.get("SeriesName") or "Unknown series").strip()
-        season = item.get("ParentIndexNumber")
-        episode = item.get("IndexNumber")
-        number = ""
-        if isinstance(season, int) and isinstance(episode, int):
-            number = f" S{season:02d}E{episode:02d}"
-        return f"{series}{number} — {name}"
-    year = item.get("ProductionYear")
-    return f"{name} ({year})" if isinstance(year, int) else name
-
-
-async def _fetch_recent_jellyfin_media(since: datetime) -> list[dict]:
-    """Query Jellyfin by DateCreated as a fallback media source.
+async def _fetch_recent_tautulli_media(since: datetime) -> list[dict]:
+    """Query Plex through Tautulli as the fallback media source.
 
     Seerr availability notifications do not cover new episodes, direct imports,
-    or items Seerr already considered available. Jellyfin's DateCreated is the
+    or items Seerr already considered available. Plex's added_at is the
     authoritative timestamp for when an item entered the library.
     """
-    if not JELLYFIN_URL or not JELLYFIN_KEY:
+    if not tautulli.configured():
         return load_media_events(since)
 
-    since_utc = since.astimezone(timezone.utc)
-    headers = jellyfin_auth_headers(JELLYFIN_KEY)
-    params = {
-        "Recursive": "true",
-        "IncludeItemTypes": "Movie,Episode",
-        "Fields": "DateCreated,ProductionYear,SeriesName,ParentIndexNumber,IndexNumber",
-        "SortBy": "DateCreated",
-        "SortOrder": "Descending",
-        "StartIndex": 0,
-        "Limit": 500,
-    }
+    since_ts = int(since.astimezone(timezone.utc).timestamp())
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+
+    def wanted(row: dict) -> bool:
+        added = _int_or_none(row.get("added_at"))
+        return added is not None and since_ts <= added <= now_ts
+
+    events: dict[str, dict] = {}
     try:
         async with httpx.AsyncClient(timeout=20) as client:
-            info = await client.get(f"{JELLYFIN_URL}/System/Info", headers=headers)
-            info.raise_for_status()
-            server_id = str(info.json().get("Id") or "")
-            response = await client.get(
-                f"{JELLYFIN_URL}/Items", headers=headers, params=params,
-            )
-            response.raise_for_status()
-            items = response.json().get("Items", [])
+            async def episodes_for(season_key: str) -> list[dict]:
+                data = await tautulli.command(
+                    client, "get_children_metadata",
+                    rating_key=season_key, media_type="season",
+                )
+                return data.get("children_list") or []
+
+            info = await tautulli.command(client, "get_server_info")
+            machine_id = str(info.get("pms_identifier") or "")
+            movies = (await tautulli.command(
+                client, "get_recently_added", media_type="movie", count=500,
+            )).get("recently_added") or []
+            shows = (await tautulli.command(
+                client, "get_recently_added", media_type="show", count=50,
+            )).get("recently_added") or []
+
+            for row in movies:
+                if not wanted(row):
+                    continue
+                rating_key = str(row.get("rating_key") or "")
+                if not rating_key or rating_key in events:
+                    continue
+                title = str(row.get("title") or "Untitled").strip()
+                year = _int_or_none(row.get("year"))
+                events[rating_key] = {
+                    "received_at": datetime.fromtimestamp(
+                        int(row["added_at"]), timezone.utc).isoformat(),
+                    "notification_type": "MEDIA_AVAILABLE",
+                    "event": "Plex Library Item Added",
+                    "subject": f"{title} ({year})" if year is not None else title,
+                    "lookup_title": title,
+                    "rating_key": rating_key,
+                    "series_rating_key": "",
+                    "machine_id": machine_id,
+                    "media": {"mediaType": "movie"},
+                }
+
+            for row in shows:
+                if not wanted(row):
+                    continue
+                row_key = str(row.get("rating_key") or "")
+                if not row_key:
+                    continue
+                if str(row.get("media_type") or "").lower() == "season":
+                    season_keys = [row_key]
+                else:
+                    seasons = (await tautulli.command(
+                        client, "get_children_metadata",
+                        rating_key=row_key, media_type="show",
+                    )).get("children_list") or []
+                    season_keys = [
+                        str(season.get("rating_key") or "")
+                        for season in seasons if season.get("rating_key")
+                    ]
+                # A season row without a rating_key is Plex's "All episodes"
+                # container; its children cannot be fetched, so it is skipped.
+                for season_key in season_keys:
+                    for episode in await episodes_for(season_key):
+                        if not wanted(episode):
+                            continue
+                        episode_key = str(episode.get("rating_key") or "")
+                        if not episode_key or episode_key in events:
+                            continue
+                        series = str(
+                            episode.get("grandparent_title") or "Unknown series"
+                        ).strip()
+                        title = str(episode.get("title") or "Untitled").strip()
+                        season_no = _int_or_none(episode.get("parent_media_index"))
+                        episode_no = _int_or_none(episode.get("media_index"))
+                        code = ""
+                        if season_no is not None and episode_no is not None:
+                            code = f" S{season_no:02d}E{episode_no:02d}"
+                        events[episode_key] = {
+                            "received_at": datetime.fromtimestamp(
+                                int(episode["added_at"]), timezone.utc).isoformat(),
+                            "notification_type": "MEDIA_AVAILABLE",
+                            "event": "Plex Library Item Added",
+                            "subject": f"{series}{code} — {title}",
+                            "lookup_title": series,
+                            "rating_key": episode_key,
+                            "series_rating_key": str(
+                                episode.get("grandparent_rating_key") or ""),
+                            "machine_id": machine_id,
+                            "media": {"mediaType": "episode"},
+                        }
     except Exception as e:
-        log.warning("Recent Jellyfin media query failed; using Seerr events: %s", e)
+        log.warning("Recent Tautulli media query failed; using Seerr events: %s", e)
         return load_media_events(since)
 
-    recent: list[dict] = []
-    for item in items:
-        try:
-            created = datetime.fromisoformat(
-                str(item["DateCreated"]).replace("Z", "+00:00")
-            )
-            if created.tzinfo is None:
-                created = created.replace(tzinfo=timezone.utc)
-        except (KeyError, TypeError, ValueError):
-            continue
-        if created < since_utc:
-            continue
-        recent.append({
-            "received_at": created.astimezone(timezone.utc).isoformat(),
-            "notification_type": "MEDIA_AVAILABLE",
-            "event": "Jellyfin Library Item Added",
-            "subject": _jellyfin_item_subject(item),
-            "item_id": str(item.get("Id") or ""),
-            "server_id": server_id,
-            "media": {"mediaType": str(item.get("Type") or "").lower()},
-        })
-    return recent
+    return sorted(
+        events.values(),
+        key=lambda event: str(event.get("received_at") or ""),
+        reverse=True,
+    )
 
 
 async def _fetch_arr_history(
@@ -259,7 +300,7 @@ async def fetch_recent_media(since: datetime) -> list[dict]:
     if sonarr_url and sonarr_key:
         sources.append(_fetch_arr_history(sonarr_url, sonarr_key, since, "episode"))
     if not sources:
-        return await _fetch_recent_jellyfin_media(since)
+        return await _fetch_recent_tautulli_media(since)
 
     results = await asyncio.gather(*sources, return_exceptions=True)
     events: list[dict] = []
@@ -269,7 +310,7 @@ async def fetch_recent_media(since: datetime) -> list[dict]:
         else:
             events.extend(result)
     if not events and all(isinstance(result, Exception) for result in results):
-        return await _fetch_recent_jellyfin_media(since)
+        return await _fetch_recent_tautulli_media(since)
     return sorted(events, key=lambda event: str(event.get("received_at") or ""), reverse=True)
 
 
@@ -351,163 +392,245 @@ def library_addition_summaries(media_events: list[dict]) -> list[str]:
     return summaries
 
 
-async def resolve_jellyfin_links(media_events: list[dict]) -> dict[str, str]:
-    """Resolve availability-event titles to cached Jellyfin web detail URLs."""
+def _plex_cache_entry(
+    rating_key: str, series_rating_key: str, machine_id: str, media_type: str,
+) -> dict:
+    """Build one cached Plex link entry for a resolved media item."""
+    return {
+        "source": "plex",
+        "rating_key": rating_key,
+        "series_rating_key": series_rating_key,
+        "machine_id": machine_id,
+        "media_type": media_type,
+        "resolved_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _plex_metadata_url(machine_id: str, rating_key: str) -> str:
+    """Return the Plex Web details URL for one metadata rating_key."""
+    return (
+        f"{PLEX_WEB_URL}/index.html#!/server/{machine_id}/details"
+        f"?key=%2Flibrary%2Fmetadata%2F{rating_key}"
+    )
+
+
+def _plex_cache_matches(entry: object) -> bool:
+    """Return True when a cached entry is a usable Plex link."""
+    return (
+        isinstance(entry, dict)
+        and entry.get("source") == "plex"
+        and bool(entry.get("rating_key"))
+        and bool(entry.get("machine_id"))
+    )
+
+
+def _pick_plex_show(
+    rows: list[dict], source_title: str, stripped: str, year: Optional[int],
+) -> Optional[dict]:
+    """Pick exactly one show row, exact title first then stripped title + year."""
+    exact = [
+        row for row in rows
+        if row.get("rating_key")
+        and str(row.get("title") or "").strip().casefold()
+        == source_title.casefold()
+    ]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    matches: list[dict] = []
+    for row in rows:
+        if not row.get("rating_key"):
+            continue
+        row_title, _ = _split_year(str(row.get("title") or ""))
+        if row_title.casefold() != stripped.casefold():
+            continue
+        if year is not None and _int_or_none(row.get("year")) != year:
+            continue
+        matches.append(row)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _pick_plex_movie(
+    rows: list[dict], title: str, year: Optional[int],
+) -> Optional[dict]:
+    """Pick exactly one movie row matching title and (when known) year."""
+    matches: list[dict] = []
+    for row in rows:
+        if not row.get("rating_key"):
+            continue
+        row_title, _ = _split_year(str(row.get("title") or ""))
+        if row_title.casefold() != title.casefold():
+            continue
+        if year is not None and _int_or_none(row.get("year")) != year:
+            continue
+        matches.append(row)
+    return matches[0] if len(matches) == 1 else None
+
+
+async def resolve_plex_links(media_events: list[dict]) -> dict[str, str]:
+    """Resolve availability-event titles to cached Plex Web detail URLs."""
     titles = library_addition_titles(media_events)
-    if not titles or not JELLYFIN_URL or not JELLYFIN_KEY or not JELLYFIN_WEB_URL:
+    if not titles:
+        return {}
+    if not PLEX_WEB_URL:
+        log.warning("PLEX_WEB_URL is unset; media links left unresolved")
         return {}
 
     cache = load_json(MEDIA_LINKS_FILE) or {}
     if not isinstance(cache, dict):
         cache = {}
     links: dict[str, str] = {}
+    dirty = False
     unresolved: list[str] = []
     events_by_title = {
         str(event.get("subject") or "").strip(): event for event in media_events
     }
     for title in titles:
         event = events_by_title.get(title, {})
-        if event.get("item_id") and event.get("server_id"):
-            links[title] = (
-                f'{JELLYFIN_WEB_URL}/web/#/details?id={event["item_id"]}'
-                f'&serverId={event["server_id"]}'
+        if event.get("rating_key") and event.get("machine_id"):
+            rating_key = str(event["rating_key"])
+            machine_id = str(event["machine_id"])
+            media_type = str(
+                (event.get("media") or {}).get("mediaType") or "")
+            cache[title.casefold()] = _plex_cache_entry(
+                rating_key,
+                str(event.get("series_rating_key") or ""),
+                machine_id,
+                media_type,
             )
+            links[title] = _plex_metadata_url(machine_id, rating_key)
+            dirty = True
             continue
         cached = cache.get(title.casefold())
-        if isinstance(cached, dict) and cached.get("item_id") and cached.get("server_id"):
-            links[title] = (
-                f'{JELLYFIN_WEB_URL}/web/#/details?id={cached["item_id"]}'
-                f'&serverId={cached["server_id"]}'
-            )
+        if _plex_cache_matches(cached):
+            links[title] = _plex_metadata_url(
+                str(cached["machine_id"]), str(cached["rating_key"]))
         else:
             unresolved.append(title)
-    if not unresolved:
-        return links
 
-    headers = jellyfin_auth_headers(JELLYFIN_KEY)
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            info_response = await client.get(f"{JELLYFIN_URL}/System/Info", headers=headers)
-            info_response.raise_for_status()
-            server_id = str(info_response.json().get("Id") or "")
-            if not server_id:
-                return links
+    if unresolved:
+        if not tautulli.configured():
+            log.warning("Tautulli not configured; %d media titles unresolved",
+                        len(unresolved))
+        else:
+            machine_id = ""
+            try:
+                async with httpx.AsyncClient(timeout=10) as client:
+                    info = await tautulli.command(client, "get_server_info")
+                    machine_id = str(info.get("pms_identifier") or "")
+                    if not machine_id:
+                        log.warning("Tautulli server info has no pms_identifier")
 
-            for subject in unresolved:
-                event = events_by_title.get(subject, {})
-                lookup_title = str(event.get("lookup_title") or subject).strip()
-                episode_match = re.fullmatch(
-                    r"(.+?)\s+S(\d+)E(\d+)\s+[—-]\s+(.+)", subject,
-                    flags=re.IGNORECASE,
-                )
-                if episode_match:
-                    series_title, series_year = _split_year(episode_match.group(1))
-                    _, lookup_year = _split_year(lookup_title)
-                    expected_series = series_title.casefold()
-                    expected_year = (
-                        series_year if series_year is not None else lookup_year
-                    )
-                    search_title = episode_match.group(4).strip()
-                else:
-                    expected_series = ""
-                    search_title, expected_year = _split_year(lookup_title)
-                response = await client.get(
-                    f"{JELLYFIN_URL}/Items",
-                    headers=headers,
-                    params={
-                        "SearchTerm": search_title,
-                        "Recursive": "true",
-                        "IncludeItemTypes": "Movie,Series,Episode",
-                        "Fields": (
-                            "ProductionYear,SeriesName,ParentIndexNumber,IndexNumber"
-                        ),
-                        "Limit": "25",
-                    },
-                )
-                response.raise_for_status()
-                if episode_match:
-                    expected_season = int(episode_match.group(2))
-                    expected_episode = int(episode_match.group(3))
-                    candidates = [
-                        item for item in response.json().get("Items", [])
-                        if item.get("Type") == "Episode"
-                        and str(item.get("SeriesName") or "").strip().casefold()
-                        == expected_series
-                        and item.get("ParentIndexNumber") == expected_season
-                        and item.get("IndexNumber") == expected_episode
-                        and _year_matches(item, expected_year)
-                    ]
-                    # Some libraries contain episodes with broken Name metadata
-                    # (for example, several NOVA specials are named only "NOVA").
-                    # When a title search cannot find them, locate the unique
-                    # series and retrieve the episode by its season coordinates.
-                    if not candidates:
-                        series_response = await client.get(
-                            f"{JELLYFIN_URL}/Items",
-                            headers=headers,
-                            params={
-                                "SearchTerm": series_title,
-                                "Recursive": "true",
-                                "IncludeItemTypes": "Series",
-                                "Fields": "ProductionYear",
-                                "Limit": "25",
-                            },
-                        )
-                        series_response.raise_for_status()
-                        series_candidates = [
-                            item for item in series_response.json().get("Items", [])
-                            if item.get("Type") == "Series"
-                            and str(item.get("Name") or "").strip().casefold()
-                            == expected_series
-                            and item.get("Id")
-                            and _year_matches(item, expected_year)
-                        ]
-                        if len(series_candidates) == 1:
-                            episode_response = await client.get(
-                                f"{JELLYFIN_URL}/Shows/{series_candidates[0]['Id']}/Episodes",
-                                headers=headers,
-                                params={
-                                    "Fields": "SeriesName,ParentIndexNumber,IndexNumber",
-                                    "Season": expected_season,
-                                    "Limit": "1000",
-                                },
-                            )
-                            episode_response.raise_for_status()
-                            candidates = [
-                                item for item in episode_response.json().get("Items", [])
-                                if item.get("Type") == "Episode"
-                                and item.get("ParentIndexNumber") == expected_season
-                                and item.get("IndexNumber") == expected_episode
-                            ]
-                else:
-                    candidates = [
-                        item for item in response.json().get("Items", [])
-                        if str(item.get("Name") or "").strip().casefold()
-                        == search_title.casefold()
-                    ]
-                if expected_year is not None:
-                    year_matches = [item for item in candidates
-                                    if item.get("ProductionYear") == expected_year]
-                    if year_matches:
-                        candidates = year_matches
-                if len(candidates) != 1 or not candidates[0].get("Id"):
-                    log.info("Jellyfin link unresolved or ambiguous for %r (%d matches)",
-                             subject, len(candidates))
-                    continue
-                item_id = str(candidates[0]["Id"])
-                cache[subject.casefold()] = {
-                    "item_id": item_id,
-                    "server_id": server_id,
-                    "resolved_at": datetime.now(timezone.utc).isoformat(),
-                }
-                links[subject] = (
-                    f"{JELLYFIN_WEB_URL}/web/#/details?id={item_id}&serverId={server_id}"
-                )
-    except Exception as e:
-        log.warning("Jellyfin link resolution failed: %s", e)
-        return links
+                    searches: dict[str, dict] = {}
+                    seasons_by_show: dict[str, list[dict]] = {}
+                    episodes_by_season: dict[str, list[dict]] = {}
 
-    save_json(MEDIA_LINKS_FILE, cache)
+                    async def search(query: str) -> dict:
+                        key = query.casefold()
+                        if key not in searches:
+                            data = await tautulli.command(
+                                client, "search", query=query, limit=25)
+                            searches[key] = data.get("results_list") or {}
+                        return searches[key]
+
+                    async def seasons_for(show_key: str) -> list[dict]:
+                        if show_key not in seasons_by_show:
+                            data = await tautulli.command(
+                                client, "get_children_metadata",
+                                rating_key=show_key, media_type="show")
+                            seasons_by_show[show_key] = (
+                                data.get("children_list") or [])
+                        return seasons_by_show[show_key]
+
+                    async def episodes_for(season_key: str) -> list[dict]:
+                        if season_key not in episodes_by_season:
+                            data = await tautulli.command(
+                                client, "get_children_metadata",
+                                rating_key=season_key, media_type="season")
+                            episodes_by_season[season_key] = (
+                                data.get("children_list") or [])
+                        return episodes_by_season[season_key]
+
+                    for subject in unresolved:
+                        if not machine_id:
+                            continue
+                        event = events_by_title.get(subject, {})
+                        lookup_title = str(
+                            event.get("lookup_title") or subject).strip()
+                        episode_match = re.fullmatch(
+                            r"(.+?)\s+S(\d+)E(\d+)\s+[—-]\s+(.+)",
+                            subject, flags=re.IGNORECASE)
+                        if episode_match:
+                            source_title = episode_match.group(1).strip()
+                            series_title, series_year = _split_year(source_title)
+                            if series_year is None:
+                                _, series_year = _split_year(lookup_title)
+                            expected_season = int(episode_match.group(2))
+                            expected_episode = int(episode_match.group(3))
+                            rows = await search(series_title)
+                            show = _pick_plex_show(
+                                rows.get("show") or [],
+                                source_title, series_title, series_year)
+                            if show is None:
+                                log.info(
+                                    "Plex show unresolved or ambiguous for %r",
+                                    subject)
+                                continue
+                            show_key = str(show["rating_key"])
+                            season = next((
+                                row for row in await seasons_for(show_key)
+                                if row.get("rating_key")
+                                and _int_or_none(row.get("media_index"))
+                                == expected_season
+                            ), None)
+                            if season is None:
+                                log.info(
+                                    "Plex season S%d missing for %r",
+                                    expected_season, subject)
+                                continue
+                            season_key = str(season["rating_key"])
+                            episode = next((
+                                row for row in await episodes_for(season_key)
+                                if row.get("rating_key")
+                                and _int_or_none(row.get("media_index"))
+                                == expected_episode
+                            ), None)
+                            if episode is None:
+                                log.info(
+                                    "Plex episode E%d missing for %r",
+                                    expected_episode, subject)
+                                continue
+                            rating_key = str(episode["rating_key"])
+                            series_rating_key = show_key
+                            media_type = "episode"
+                        else:
+                            source_title, source_year = _split_year(
+                                lookup_title)
+                            if source_year is None:
+                                _, source_year = _split_year(subject)
+                            rows = await search(source_title)
+                            movie = _pick_plex_movie(
+                                rows.get("movie") or [], source_title,
+                                source_year)
+                            if movie is None:
+                                log.info(
+                                    "Plex movie unresolved or ambiguous for %r",
+                                    subject)
+                                continue
+                            rating_key = str(movie["rating_key"])
+                            series_rating_key = ""
+                            media_type = "movie"
+
+                        cache[subject.casefold()] = _plex_cache_entry(
+                            rating_key, series_rating_key, machine_id,
+                            media_type)
+                        links[subject] = _plex_metadata_url(
+                            machine_id, rating_key)
+                        dirty = True
+            except Exception as e:
+                log.warning("Plex link resolution failed: %s", e)
+
+    if dirty:
+        save_json(MEDIA_LINKS_FILE, cache)
     return links
 
 
@@ -532,7 +655,7 @@ async def refresh_recent_media() -> None:
     """Fetch the rolling seven-day list and atomically publish its snapshot."""
     started = datetime.now(timezone.utc)
     events = await fetch_recent_media(started - timedelta(days=7))
-    links = await resolve_jellyfin_links(events)
+    links = await resolve_plex_links(events)
     save_json(RECENT_MEDIA_FILE, {
         "refreshed_at": datetime.now(timezone.utc).isoformat(),
         "media_events": events,

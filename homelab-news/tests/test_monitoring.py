@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import config
+from homelab_news import tautulli
 from homelab_news.collectors import monitoring
 from homelab_news.configuration import BeszelSettings
 
@@ -255,6 +256,72 @@ class OomCollectorTests(unittest.TestCase):
 
         self.assertEqual(result["alerts"], [])
         self.assertEqual(state["kernel"]["compute-a.example.invalid:9100"], 3)
+
+
+def _client_context():
+    client = MagicMock()
+    context_manager = MagicMock()
+    context_manager.__aenter__.return_value = client
+    context_manager.__aexit__ = AsyncMock(return_value=False)
+    return context_manager
+
+
+class PlexCollectorTests(unittest.TestCase):
+    def _collect(self, activity, history, configured=True):
+        async def fake_command(_client, name, **params):
+            if name == "get_activity":
+                return activity
+            if name == "get_history":
+                return {"recordsFiltered": history[params.get("media_type", "total")]}
+            raise AssertionError(f"unexpected command {name}")
+
+        context_manager = _client_context()
+        with (
+            patch.object(monitoring.httpx, "AsyncClient", return_value=context_manager),
+            patch.object(tautulli, "configured", lambda: configured),
+            patch.object(tautulli, "command", fake_command),
+        ):
+            return asyncio.run(monitoring.check_plex())
+
+    def test_activity_reports_streams_and_transcodes(self):
+        result = self._collect(
+            {"stream_count": "2", "stream_count_direct_play": 1,
+             "stream_count_direct_stream": 0, "stream_count_transcode": 1},
+            {"total": 34, "movie": 30, "episode": 4},
+        )
+        self.assertEqual(result["alerts"], [])
+        self.assertIn("Plex: 2 active streams (1 direct, 1 transcode)", result["info"])
+
+    def test_idle_stream_count_string_zero_reports_no_streams(self):
+        result = self._collect(
+            {"stream_count": "0", "stream_count_direct_play": 0,
+             "stream_count_direct_stream": 0, "stream_count_transcode": 0},
+            {"total": 34, "movie": 30, "episode": 4},
+        )
+        self.assertIn("Plex: no active streams", result["info"])
+        self.assertNotIn("Plex: 0 active streams", result["info"])
+
+    def test_history_reports_seven_day_plays_by_type(self):
+        result = self._collect(
+            {"stream_count": "0", "stream_count_direct_play": 0,
+             "stream_count_direct_stream": 0, "stream_count_transcode": 0},
+            {"total": 34, "movie": 30, "episode": 4},
+        )
+        self.assertIn("Plex (7d): 34 plays (movies: 30, episodes: 4)", result["info"])
+
+    def test_unconfigured_tautulli_makes_no_requests(self):
+        context_manager = _client_context()
+        client_factory = MagicMock(return_value=context_manager)
+        command = AsyncMock()
+        with (
+            patch.object(monitoring.httpx, "AsyncClient", client_factory),
+            patch.object(tautulli, "configured", lambda: False),
+            patch.object(tautulli, "command", command),
+        ):
+            result = asyncio.run(monitoring.check_plex())
+        self.assertEqual(result, {"alerts": [], "info": []})
+        client_factory.assert_not_called()
+        command.assert_not_awaited()
 
 
 if __name__ == "__main__":

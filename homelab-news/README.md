@@ -180,7 +180,7 @@ data/
   container_state.json    # last observed image identities for real deployment transitions
   context.md              # optional operator-supplied LLM context
   media_events.json       # retained Seerr request and availability events
-  recent_media.json       # hourly seven-day media list and resolved Jellyfin links
+  recent_media.json       # hourly seven-day media list and resolved Plex links
   search_index.db         # SQLite FTS5 index of archived article text, rebuilt when stale
   newsroom.db             # SQLite (WAL) store: ip_intel, investigations, events tables (see below)
   newsroom.db.init.lock   # empty lock file serializing first-start schema setup across workers
@@ -192,7 +192,7 @@ data/
   reader_feed.json        # projected reader feed index (~1.3 MB for 286 editions; article/investigation ids), rebuilt with archive/index.json
   article_snapshots.json  # bounded live story snapshots (cap 500) so retired article links can still open the Investigation Desk
   images/
-    posters/              # cached Jellyfin posters for the library card's lead addition
+    posters/              # cached Plex posters for the library card's lead addition
     charts/               # SVG metric charts for matching stories, rewritten each cycle
 ```
 
@@ -358,16 +358,14 @@ environment:
 | `BESZEL_PASS` | Beszel login password |
 | `BESZEL_EXPECTED_HIGH_MEMORY_HOSTS` | Comma-separated Beszel system names whose memory is intentionally near the ceiling; their memory warnings are suppressed while HOST DOWN and DISK alerts still apply. Supply this from OpenBao, not git. |
 | `BESZEL_MEMORY_WARN_PCT` | Optional memory-warning threshold override (default `92`) |
-| `JELLYFIN_URL` | Jellyfin API URL |
-| `JELLYFIN_KEY` | Jellyfin API key |
-| `JELLYFIN_WEB_URL` | Public Jellyfin base URL used for media detail links |
+| `TAUTULLI_URL` | Tautulli API URL for Plex activity, posters, and media detail link resolution |
+| `TAUTULLI_KEY` | Tautulli API key |
+| `PLEX_WEB_URL` | Public Plex Web base URL used for media detail links |
 | `RADARR_URL` | Radarr API URL used for net-new movie imports |
 | `RADARR_API_KEY` | Radarr API key |
 | `SONARR_URL` | Sonarr API URL used for net-new episode imports |
 | `SONARR_API_KEY` | Sonarr API key |
 | `SEERR_SETTINGS_FILE` | Optional read-only Seerr settings fallback for Arr connection details |
-| `JELLYSTAT_URL` | Jellystat API URL |
-| `JELLYSTAT_KEY` | Jellystat API key |
 
 Unset optional integrations are skipped or reported as unconfigured.
 
@@ -388,12 +386,12 @@ run so historical kills are not replayed.
 | `CROWDSEC_LAPI_KEY` | CrowdSec local API key | Empty |
 Recent library additions come from Radarr and Sonarr import history. Imports
 paired with an upgrade deletion are excluded, and repeated imports are
-deduplicated by movie or episode. Jellyfin is used as a fallback. Seerr events can
+deduplicated by movie or episode. Plex via Tautulli is used as a fallback. Seerr events can
 also be delivered directly to the newspaper at
 `http://lab-monitor:8080/api/events/seerr`. Enable Seerr's Webhook notification
 agent for request and availability event types. Events are retained in
 `/data/media_events.json` and remain visible in the daily and rolling editions for
-seven days as a fallback when Jellyfin is unavailable, independently of those
+seven days as a fallback when Plex is unavailable, independently of those
 editions' shorter operational-log windows. Recent movies and episodes are grouped into one
 deterministic **New Library Additions** story in Arts & Entertainment; the card
 appears first in that section and lists all newly available items instead of

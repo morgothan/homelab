@@ -34,10 +34,10 @@ purpose.
   (current, wire, blotter, entertainment, trends, services, investigations).
   Both mount under `/api/reader`. `reader_common.py` holds the helpers they share
   (redacted JSON loads, paging clamps, cache headers).
-- `posters.py` attaches a cached Jellyfin poster to the library-additions card's
+- `posters.py` attaches a cached Plex poster to the library-additions card's
   lead (newest) addition. An unresolved lead or failed lookup/download leaves
   the card text-only rather than showing an older title's poster; posters are
-  reused across cycles by Jellyfin item id.
+  fetched from Tautulli and reused across cycles by Plex rating key.
 - `charts.py` attaches a self-contained SVG chart of the last 24 hours of a
   metric to the story about it. Charts are redrawn every cycle and a failed
   query or write only leaves that story image-less.

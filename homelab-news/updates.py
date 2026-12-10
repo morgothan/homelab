@@ -16,11 +16,10 @@ from config import (
     ADGUARD_PASSWORD, ADGUARD_URLS, ADGUARD_USERNAME, BESZEL_SSH_HOST, HERMES_SSH_HOST,
     CONTAINER_STATE_FILE, HOMEASSISTANT_TOKEN, HOMEASSISTANT_URL,
     HOMELAB_INTEL_FILE,
-    JELLYFIN_KEY, JELLYFIN_URL, PVE_SSH_HOST, REMOTE_HOSTS, SPARK_SSH_HOST,
+    PVE_SSH_HOST, REMOTE_HOSTS, SPARK_SSH_HOST,
     SPARK2_SSH_HOST,
     SSH_KEY, TRUENAS_SSH_HOST, UPDATE_INTERVAL, UPDATES_FILE,
 )
-from homelab_news.jellyfin import authorization_headers as jellyfin_auth_headers
 from config import APP_SETTINGS
 from runtime import run_loop, configure_logging
 from storage import load_json, save_json
@@ -58,7 +57,6 @@ def _latest_ref(image_ref: str) -> Optional[str]:
 # Known GitHub repos for common apps (used to fetch changelogs for non-Docker updates)
 _GITHUB_URLS: dict[str, Optional[str]] = {
     "adguard-home":   "https://github.com/AdguardTeam/AdGuardHome",
-    "jellyfin":       "https://github.com/jellyfin/jellyfin",
     "sonarr":         "https://github.com/Sonarr/Sonarr",
     "radarr":         "https://github.com/Radarr/Radarr",
     "lidarr":         "https://github.com/Lidarr/Lidarr",
@@ -265,44 +263,6 @@ async def check_adguard_update(url: str, label: str) -> dict:
         "current_version": current_version,
         "updates":         updates,
     }
-
-
-async def check_jellyfin_update() -> dict:
-    """Check current Jellyfin version via its API against latest GitHub release."""
-    label = "Jellyfin"
-    ts = datetime.now(timezone.utc).isoformat()
-
-    if not JELLYFIN_URL or not JELLYFIN_KEY:
-        return {"label": label, "status": "error", "ts": ts,
-                "error": "JELLYFIN_URL or JELLYFIN_KEY not configured", "updates": []}
-
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(
-                f"{JELLYFIN_URL}/System/Info",
-                headers=jellyfin_auth_headers(JELLYFIN_KEY),
-            )
-            r.raise_for_status()
-            current_version = r.json().get("Version", "")
-    except Exception as e:
-        log.warning("Jellyfin version check failed: %s", e)
-        return {"label": label, "status": "error", "ts": ts, "error": str(e)[:100], "updates": []}
-
-    release = await fetch_github_release_notes("https://github.com/jellyfin/jellyfin")
-    latest_tag = release[0] if release else None
-    new_version = (latest_tag or "").lstrip("v")
-
-    updates = []
-    # Release tag '12.0' and API-reported '12.0.0' are the same version — compare numerically.
-    if new_version and _semver_sort_key(new_version) > _semver_sort_key(current_version):
-        updates.append({
-            "app":             "jellyfin",
-            "current_version": current_version,
-            "new_version":     new_version,
-        })
-    log.info("Jellyfin: current=%s latest=%s updates=%d", current_version, new_version, len(updates))
-    return {"label": label, "status": "done", "ts": ts,
-            "current_version": current_version, "updates": updates}
 
 
 async def check_truenas_apps() -> dict:
@@ -803,7 +763,6 @@ async def run_homelab_checks() -> dict:
         check_proxmox_apt(),
         check_pve_lxc_status(),
         *adguard_coros,
-        check_jellyfin_update(),
         check_truenas_apps(),
         check_homeassistant_update(),
         check_truenas_update(),
@@ -820,7 +779,7 @@ async def run_homelab_checks() -> dict:
     keys = (
         ["proxmox", "proxmox_lxc"]
         + [_key(label) for _, label in ADGUARD_URLS]
-        + ["jellyfin", "truenas", "home_assistant", "truenas_system", "beszel",
+        + ["truenas", "home_assistant", "truenas_system", "beszel",
            "inference", "dgx_spark", "dgx_spark_2", "traefik_plugins"]
     )
     sources: dict = {}
