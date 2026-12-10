@@ -63,6 +63,10 @@ RADARR_API_KEY = os.getenv("RADARR_API_KEY", "")
 SONARR_URL = os.getenv("SONARR_URL", "").rstrip("/")
 SONARR_API_KEY = os.getenv("SONARR_API_KEY", "")
 SEERR_SETTINGS_FILE = os.getenv("SEERR_SETTINGS_FILE", "")
+TAUTULLI_URL = os.getenv("TAUTULLI_URL", "http://tautulli:8181").rstrip("/")
+TAUTULLI_KEY = os.getenv("TAUTULLI_KEY", "")
+# Plex Web origin used to build poster links when Tautulli has no usable image.
+PLEX_WEB_URL = os.getenv("PLEX_WEB_URL", "").rstrip("/")
 
 HINDSIGHT_URL = os.getenv("HINDSIGHT_URL", "")
 HINDSIGHT_BANK = os.getenv("HINDSIGHT_BANK", "homelab_news")
