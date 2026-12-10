@@ -469,7 +469,10 @@ def _pick_plex_movie(
 async def resolve_plex_links(media_events: list[dict]) -> dict[str, str]:
     """Resolve availability-event titles to cached Plex Web detail URLs."""
     titles = library_addition_titles(media_events)
-    if not titles or not PLEX_WEB_URL:
+    if not titles:
+        return {}
+    if not PLEX_WEB_URL:
+        log.warning("PLEX_WEB_URL is unset; media links left unresolved")
         return {}
 
     cache = load_json(MEDIA_LINKS_FILE) or {}
@@ -602,6 +605,8 @@ async def resolve_plex_links(media_events: list[dict]) -> dict[str, str]:
                         else:
                             source_title, source_year = _split_year(
                                 lookup_title)
+                            if source_year is None:
+                                _, source_year = _split_year(subject)
                             rows = await search(source_title)
                             movie = _pick_plex_movie(
                                 rows.get("movie") or [], source_title,

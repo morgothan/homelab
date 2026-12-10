@@ -247,6 +247,23 @@ class MediaEventTests(unittest.TestCase):
 
         self.assertIn("%2Flibrary%2Fmetadata%2F300", links[event["subject"]])
 
+    def test_plex_link_resolution_uses_subject_year_for_movies(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "It (2017)",
+            "lookup_title": "It",
+            "media": {"mediaType": "movie"},
+        }
+        library = _PlexLibrary(movies=[
+            {"title": "It", "year": "1990", "rating_key": "302"},
+            {"title": "It", "year": "2017", "rating_key": "300"},
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            links = self._resolve([event], library, os.path.join(tmp, "links.json"))
+
+        self.assertIn("%2Flibrary%2Fmetadata%2F300", links[event["subject"]])
+
     def test_plex_link_resolution_fetches_each_season_once(self):
         subjects = [
             "Scrubs (2026) S02E10 — My Wonderful Life",
