@@ -481,6 +481,22 @@ def _pick_plex_movie(
     return matches[0] if len(matches) == 1 else None
 
 
+def _media_kind(event: dict) -> str:
+    """Return "movie" or "show" when the event declares it, else an empty string."""
+    media = event.get("media") or {}
+    declared = str(media.get("mediaType") or "").strip().lower()
+    if declared == "movie":
+        return "movie"
+    if declared in ("tv", "show", "series"):
+        return "show"
+    event_name = str(event.get("event") or "").strip().lower()
+    if event_name.startswith("movie "):
+        return "movie"
+    if event_name.startswith("series "):
+        return "show"
+    return ""
+
+
 async def resolve_plex_links(media_events: list[dict]) -> dict[str, str]:
     """Resolve availability-event titles to cached Plex Web detail URLs."""
     titles = library_addition_titles(media_events)
@@ -625,73 +641,27 @@ async def resolve_plex_links(media_events: list[dict]) -> dict[str, str]:
                                 if source_year is None:
                                     _, source_year = _split_year(subject)
                                 rows = await search(source_title)
-                                media = event.get("media") or {}
-                                declared = str(
-                                    media.get("mediaType") or "").strip().lower()
-                                if declared == "movie":
-                                    kind = "movie"
-                                elif declared in ("tv", "show", "series"):
-                                    kind = "show"
-                                else:
-                                    event_name = str(
-                                        event.get("event") or "").strip().lower()
-                                    if event_name.startswith("movie "):
-                                        kind = "movie"
-                                    elif event_name.startswith("series "):
-                                        kind = "show"
-                                    else:
-                                        kind = "unknown"
-
-                                if kind == "movie":
-                                    movie = _pick_plex_movie(
-                                        rows.get("movie") or [],
-                                        source_title, source_year)
-                                    if movie is None:
-                                        log.info(
-                                            "Plex movie unresolved or ambiguous for %r",
-                                            subject)
-                                        continue
-                                    rating_key = str(movie["rating_key"])
-                                    series_rating_key = ""
+                                kind = _media_kind(event)
+                                movie = None if kind == "show" else _pick_plex_movie(
+                                    rows.get("movie") or [],
+                                    source_title, source_year)
+                                show = None if kind == "movie" else _pick_plex_show(
+                                    rows.get("show") or [],
+                                    lookup_title, source_title,
+                                    source_year)
+                                if (movie is None) == (show is None):
+                                    log.info(
+                                        "Plex title unresolved or ambiguous for %r",
+                                        subject)
+                                    continue
+                                if movie is not None:
+                                    selected = movie
                                     media_type = "movie"
-                                elif kind == "show":
-                                    show = _pick_plex_show(
-                                        rows.get("show") or [],
-                                        lookup_title, source_title,
-                                        source_year)
-                                    if show is None:
-                                        log.info(
-                                            "Plex show unresolved or ambiguous for %r",
-                                            subject)
-                                        continue
-                                    rating_key = str(show["rating_key"])
-                                    series_rating_key = ""
-                                    media_type = "show"
                                 else:
-                                    movie = _pick_plex_movie(
-                                        rows.get("movie") or [],
-                                        source_title, source_year)
-                                    show = _pick_plex_show(
-                                        rows.get("show") or [],
-                                        lookup_title, source_title,
-                                        source_year)
-                                    if movie is not None and show is not None:
-                                        log.warning(
-                                            "Plex link ambiguous for %r: both movie and show matched",
-                                            subject)
-                                        continue
-                                    if show is not None:
-                                        rating_key = str(show["rating_key"])
-                                        series_rating_key = ""
-                                        media_type = "show"
-                                    elif movie is not None:
-                                        rating_key = str(movie["rating_key"])
-                                        series_rating_key = ""
-                                        media_type = "movie"
-                                    else:
-                                        log.info(
-                                            "Plex link unresolved for %r", subject)
-                                        continue
+                                    selected = show
+                                    media_type = "show"
+                                rating_key = str(selected["rating_key"])
+                                series_rating_key = ""
 
                             cache[subject.casefold()] = _plex_cache_entry(
                                 rating_key, series_rating_key, machine_id,

@@ -214,6 +214,12 @@ class MediaEventTests(unittest.TestCase):
             "grandparent_rating_key": "18528", "parent_media_index": "2",
             "media_index": "9", "added_at": str(since_ts - 1),
         }
+        direct_too_old = {
+            "media_type": "episode", "rating_key": "26719",
+            "title": "Too Old Direct", "grandparent_title": "Scrubs (2026)",
+            "grandparent_rating_key": "18528", "parent_media_index": "2",
+            "media_index": "8", "added_at": str(since_ts - 1),
+        }
         calls = []
 
         async def command(client, name, **params):
@@ -227,6 +233,7 @@ class MediaEventTests(unittest.TestCase):
                     return {"recently_added": []}
                 return {"recently_added": [
                     direct,
+                    direct_too_old,
                     {"media_type": "season", "rating_key": "scrubs-s2",
                      "title": "Season 2", "added_at": str(now_ts)},
                 ]}
@@ -246,6 +253,7 @@ class MediaEventTests(unittest.TestCase):
                          "Scrubs (2026) S02E10 — My Wonderful Life")
         self.assertEqual(events[0]["rating_key"], "26721")
         self.assertEqual(events[0]["series_rating_key"], "18528")
+        self.assertNotIn("26719", [event["rating_key"] for event in events])
         self.assertFalse(any(
             name == "get_children_metadata"
             and params.get("rating_key") == "26721"
