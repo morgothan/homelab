@@ -45,7 +45,6 @@ _SOURCE_HOWTO = {
     "Primary DNS":     "AdGuard Home UI → Settings → General → Check for updates (self-updates in place)",
     "Secondary DNS":   "Proxmox LXC 110: pct exec 110 -- /opt/AdGuardHome/AdGuardHome -s update",
     "Kids DNS":        "AdGuard Home UI → Settings → General → Check for updates (self-updates in place)",
-    "Jellyfin":        "Jellyfin Dashboard → General → Check for updates (not managed by this repo)",
     "TrueNAS Apps":    'TrueNAS UI → Apps → Update, or over SSH: midclt call app.upgrade \'["<app>"]\'',
     "TrueNAS Scale":   "TrueNAS UI → System → Update (reboots the NAS), or: midclt call update.update",
     "Home Assistant":  "HA UI → Settings → System → Updates → Update",

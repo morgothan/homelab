@@ -1243,11 +1243,9 @@ services:
       - SPARK_SSH_HOST=${SPARK_SSH_HOST}
       - SPARK2_SSH_HOST=${SPARK2_SSH_HOST}
       - HERMES_SSH_HOST=${HERMES_SSH_HOST}
-      - JELLYSTAT_URL=http://jellystat:3000
-      - JELLYSTAT_KEY=${JELLYSTAT_KEY}
-      - JELLYFIN_URL=http://jellyfin.${LOCAL}:8096
-      - JELLYFIN_KEY=${JELLYFIN_KEY}
-      - JELLYFIN_WEB_URL=https://jellyfin.${DOMAIN}
+      - TAUTULLI_URL=http://tautulli:8181
+      - TAUTULLI_KEY=${TAUTULLI_KEY}
+      - PLEX_WEB_URL=https://plex.${DOMAIN}/web
       - SEERR_SETTINGS_FILE=/seerr/settings.json
       - NODE_EXPORTER_INSTANCE=${NODE_EXPORTER_INSTANCE}
       - PVE_SSH_HOST=${PVE_SSH_HOST}

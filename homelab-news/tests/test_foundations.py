@@ -15,15 +15,6 @@ from storage import save_bytes
 from containers import _semver_sort_key, _semver_tag_pattern
 from homelab_news.capabilities import configured_capabilities
 from homelab_news.configuration import load_settings
-from homelab_news.jellyfin import authorization_headers
-
-
-class JellyfinAuthenticationTests(unittest.TestCase):
-    def test_api_key_uses_current_authorization_scheme(self):
-        headers = authorization_headers("example-key")
-        self.assertNotIn("X-Emby-Token", headers)
-        self.assertIn('MediaBrowser Token="example-key"', headers["Authorization"])
-        self.assertIn('Client="Homelab News"', headers["Authorization"])
 
 
 class ConfigurationTests(unittest.TestCase):
