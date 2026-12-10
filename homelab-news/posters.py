@@ -103,8 +103,6 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
                  if article.get("source") == LIBRARY_SOURCE), None)
     if card is None or card.get("image"):
         return
-    if not tautulli.configured():
-        return
 
     event = _lead_event(media_events)
     if event is None:
@@ -122,6 +120,8 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
     name = _poster_name(rating_key)
     path = os.path.join(poster_dir, name)
     if not os.path.isfile(path):
+        if not tautulli.configured():
+            return
         async with httpx.AsyncClient(timeout=10) as client:
             try:
                 image = await _fetch_poster(client, rating_key)

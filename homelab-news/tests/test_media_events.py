@@ -361,6 +361,31 @@ class MediaEventTests(unittest.TestCase):
 
         self.assertEqual(links, {})
 
+    def test_plex_link_resolution_uses_cache_when_tautulli_unconfigured(self):
+        event = {
+            "notification_type": "MEDIA_AVAILABLE",
+            "event": "Plex Library Item Added",
+            "subject": "Movie",
+            "lookup_title": "Movie",
+            "media": {"mediaType": "movie"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "links.json")
+            with open(path, "w") as f:
+                json.dump({
+                    "movie": {"source": "plex", "rating_key": "26722",
+                              "series_rating_key": "", "machine_id": "m1",
+                              "media_type": "movie"},
+                }, f)
+            with patch.object(media.tautulli, "configured", lambda: False), \
+                 patch.object(media, "PLEX_WEB_URL", "https://plex.example.test/web"), \
+                 patch.object(media, "MEDIA_LINKS_FILE", path):
+                links = asyncio.run(media.resolve_plex_links([event]))
+
+        self.assertEqual(links[event["subject"]], (
+            "https://plex.example.test/web/index.html#!/server/m1"
+            "/details?key=%2Flibrary%2Fmetadata%2F26722"))
+
     def test_arr_history_excludes_upgrades_and_deduplicates_redownloads(self):
         now = datetime.now(timezone.utc)
         initial = (now - timedelta(days=2)).isoformat()

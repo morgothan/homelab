@@ -60,7 +60,7 @@ SONARR_API_KEY = os.getenv("SONARR_API_KEY", "")
 SEERR_SETTINGS_FILE = os.getenv("SEERR_SETTINGS_FILE", "")
 TAUTULLI_URL = os.getenv("TAUTULLI_URL", "http://tautulli:8181").rstrip("/")
 TAUTULLI_KEY = os.getenv("TAUTULLI_KEY", "")
-# Plex Web origin used to build poster links when Tautulli has no usable image.
+# Plex Web origin used to build media detail links for resolved library additions.
 PLEX_WEB_URL = os.getenv("PLEX_WEB_URL", "").rstrip("/")
 
 HINDSIGHT_URL = os.getenv("HINDSIGHT_URL", "")

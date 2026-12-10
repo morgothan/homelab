@@ -358,7 +358,7 @@ environment:
 | `BESZEL_PASS` | Beszel login password |
 | `BESZEL_EXPECTED_HIGH_MEMORY_HOSTS` | Comma-separated Beszel system names whose memory is intentionally near the ceiling; their memory warnings are suppressed while HOST DOWN and DISK alerts still apply. Supply this from OpenBao, not git. |
 | `BESZEL_MEMORY_WARN_PCT` | Optional memory-warning threshold override (default `92`) |
-| `TAUTULLI_URL` | Tautulli API URL for Plex activity and posters |
+| `TAUTULLI_URL` | Tautulli API URL for Plex activity, posters, and media detail link resolution |
 | `TAUTULLI_KEY` | Tautulli API key |
 | `PLEX_WEB_URL` | Public Plex Web base URL used for media detail links |
 | `RADARR_URL` | Radarr API URL used for net-new movie imports |

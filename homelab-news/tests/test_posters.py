@@ -179,6 +179,18 @@ class PosterTests(unittest.TestCase):
         for request in self.seen:
             self.assertEqual(request.headers["X-Api-Key"], "k")
 
+    def test_cached_poster_renders_with_unconfigured_tautulli(self):
+        name = posters._poster_name("26722")
+        path = os.path.join(posters.IMAGE_DIR, "posters", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(JPEG)
+        with patch.object(posters.tautulli, "configured", lambda: False):
+            card = self._attach(_event("Movie (2026)"))
+        self.assertEqual(card["image"], f"/images/posters/{name}")
+        self.assertEqual(card["image_alt"], "Poster: Movie (2026)")
+        self.assertEqual(self.requests, [])
+
     def test_unconfigured_tautulli_makes_no_requests(self):
         for name in ("TAUTULLI_URL", "TAUTULLI_KEY"):
             with self.subTest(name), patch.object(posters.tautulli, name, ""):
