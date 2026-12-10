@@ -424,6 +424,14 @@ def _edition_key(since: datetime, target_file: str) -> str:
     return since.astimezone(_EDITION_TZ).strftime("%Y-%m-%d")
 
 
+def _library_additions_since(now: Optional[datetime] = None) -> datetime:
+    """Return the edition day's local midnight as a UTC datetime."""
+    moment = now or datetime.now(timezone.utc)
+    return (moment.astimezone(_EDITION_TZ)
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+            .astimezone(timezone.utc))
+
+
 async def run_news_cycle(since: datetime, target_file: str) -> None:
     """Gather data, two-phase save (preserve existing newspaper), then run LLM.
 
@@ -470,10 +478,11 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
     )
 
     asn_suggestions = _suggest_asn_blocks(bans)
-    # Library additions are a seven-day feature, independent of the shorter
-    # daily/rolling operational-log window used by the rest of the edition.
+    # Library additions cover only the current day (local midnight to now),
+    # independent of the shorter daily/rolling operational-log window used by
+    # the rest of the edition.
     media_events = (
-        await fetch_recent_media(datetime.now(timezone.utc) - timedelta(days=7))
+        await fetch_recent_media(_library_additions_since())
         if features.media else []
     )
     if asn_suggestions:

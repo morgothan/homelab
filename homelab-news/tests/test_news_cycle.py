@@ -583,5 +583,68 @@ class NewsCyclePersistenceTests(unittest.TestCase):
         self.assertFalse(result["capabilities"]["media"]["enabled"])
 
 
+def _frozen_datetime(moment):
+    """Return a datetime class whose now() is frozen to MOMENT."""
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return moment.astimezone(timezone.utc).replace(tzinfo=None)
+            return moment.astimezone(tz)
+    return FrozenDatetime
+
+
+class LibraryAdditionsWindowTests(unittest.TestCase):
+    def _run_cycle(self, since, target_file, now):
+        empty = AsyncMock(return_value=[])
+        fetch = AsyncMock(return_value=[])
+        checks = {
+            "check_docker_logs": empty,
+            "check_loki": empty,
+            "check_fail2ban_bans": AsyncMock(return_value=([], [])),
+            "check_prometheus": AsyncMock(return_value={}),
+            "check_kopia": AsyncMock(return_value={}),
+            "check_beszel": AsyncMock(return_value={}),
+            "check_oom": AsyncMock(return_value={}),
+            "check_plex": AsyncMock(return_value={}),
+            "fetch_recent_media": fetch,
+            "get_container_status_async": AsyncMock(return_value=([], [], 0)),
+            "llm_analysis": AsyncMock(return_value=None),
+            "hindsight_targeted_recall": AsyncMock(return_value=""),
+            "generate_newspaper": AsyncMock(return_value=[]),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "edition.json")
+            with (
+                patch.multiple(lib, **checks),
+                patch.object(lib, "datetime", _frozen_datetime(now)),
+                patch.object(lib, "UPDATES_FILE", target + ".updates"),
+                patch.object(lib, "UPDATE_DETECTION_STATE_FILE", target + ".state"),
+                patch.object(config, "NEWSROOM_DB", target + ".db"),
+                patch.object(config, "EVENT_LEDGER_FILE", target + ".events"),
+            ):
+                asyncio.run(lib.run_news_cycle(since, target_file))
+        return fetch
+
+    def test_winter_window_starts_at_local_midnight_in_utc(self):
+        now = datetime(2026, 12, 10, 20, 4, tzinfo=timezone.utc)  # 15:04 EST
+        fetch = self._run_cycle(now, "/data/today.json", now)
+        self.assertEqual(fetch.await_args.args[0],
+                         datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc))
+
+    def test_summer_window_starts_at_local_midnight_in_utc(self):
+        now = datetime(2026, 7, 15, 16, 4, tzinfo=timezone.utc)  # 12:04 EDT
+        fetch = self._run_cycle(now, "/data/today.json", now)
+        self.assertEqual(fetch.await_args.args[0],
+                         datetime(2026, 7, 15, 4, 0, tzinfo=timezone.utc))
+
+    def test_rolling_edition_ignores_its_previous_day_since(self):
+        now = datetime(2026, 12, 10, 20, 4, tzinfo=timezone.utc)  # 15:04 EST
+        since = datetime(2026, 12, 9, 20, 4, tzinfo=timezone.utc)  # previous day
+        fetch = self._run_cycle(since, "/data/rolling.json", now)
+        self.assertEqual(fetch.await_args.args[0],
+                         datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc))
+
+
 if __name__ == "__main__":
     unittest.main()

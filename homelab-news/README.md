@@ -390,13 +390,13 @@ deduplicated by movie or episode. Plex via Tautulli is used as a fallback. Seerr
 also be delivered directly to the newspaper at
 `http://lab-monitor:8080/api/events/seerr`. Enable Seerr's Webhook notification
 agent for request and availability event types. Events are retained in
-`/data/media_events.json` and remain visible in the daily and rolling editions for
-seven days as a fallback when Plex is unavailable, independently of those
-editions' shorter operational-log windows. Recent movies and episodes are grouped into one
+`/data/media_events.json`; the daily and rolling editions show the current
+day's additions (local midnight to now) as a fallback when Plex is unavailable.
+Recent movies and episodes are grouped into one
 deterministic **New Library Additions** story in Arts & Entertainment; the card
 appears first in that section and lists all newly available items instead of
 generating a separate story per item. The dedicated `/entertainment` page also
-shows the same seven-day list above its media-library scan report.
+shows the seven-day list above its media-library scan report.
 
 Public IPs are enriched through a third-party geolocation API and cached for seven days. Consider the privacy and availability implications before enabling this feature.
 
