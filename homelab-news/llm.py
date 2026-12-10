@@ -373,7 +373,7 @@ async def generate_homelab_intel(docker_hosts: dict, sources: dict) -> Optional[
         "- Name specific packages and version numbers in blurbs.\n"
         "- Blurbs: 2 sentences, AP wire style, specific and factual.\n"
         "- Assign sections: 'City Hall' (app/container updates), 'Public Safety' (security/CVE),\n"
-        "  'Weather' (system/kernel), 'Arts & Entertainment' (Jellyfin/media), 'Public Works' (DNS/network).\n"
+        "  'Weather' (system/kernel), 'Arts & Entertainment' (Plex/media), 'Public Works' (DNS/network).\n"
         "- Output ONLY a valid JSON array. No markdown, no explanation.\n"
         "  Format: [{\"headline\": \"...\", \"blurb\": \"...\", \"section\": \"City Hall\"}]"
     )

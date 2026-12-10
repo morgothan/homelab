@@ -1,4 +1,4 @@
-"""Infrastructure monitoring collectors: Prometheus, Kopia, Beszel, Jellystat."""
+"""Infrastructure monitoring collectors: Prometheus, Kopia, Beszel, Plex."""
 
 import asyncio
 import contextlib
@@ -544,64 +544,64 @@ async def check_oom(
     return out
 
 
-async def check_jellystat() -> dict:
-    """Query Jellyfin for active streams and Jellystat for 7-day play statistics.
+async def check_plex() -> dict:
+    """Query Tautulli for active streams and 7-day play statistics.
 
     Returns {"alerts": [...], "info": [...]} — no alerts (informational only);
     info carries current stream count and 7-day play trend for the LLM.
     """
-    from config import JELLYFIN_KEY, JELLYFIN_URL, JELLYSTAT_KEY, JELLYSTAT_URL
-    from homelab_news.jellyfin import authorization_headers as jellyfin_auth_headers
+    from homelab_news import tautulli
 
     out: dict = {"alerts": [], "info": []}
-
-    if not JELLYFIN_KEY and not JELLYSTAT_KEY:
+    if not tautulli.configured():
         return out
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            coros = []
-            if JELLYFIN_KEY:
-                coros.append(client.get(f"{JELLYFIN_URL}/Sessions",
-                                        headers=jellyfin_auth_headers(JELLYFIN_KEY)))
-            if JELLYSTAT_KEY:
-                coros.append(client.get(f"{JELLYSTAT_URL}/stats/getViewsByLibraryType",
-                                        params={"days": 7},
-                                        headers={"x-api-token": JELLYSTAT_KEY}))
-            results = await asyncio.gather(*coros)
+            activity = await tautulli.command(client, "get_activity")
+            after = (datetime.now(timezone.utc) - timedelta(days=7)).date().isoformat()
+            total = await tautulli.command(client, "get_history", after=after, length=1)
+            movies = await tautulli.command(
+                client, "get_history", after=after, length=1, media_type="movie")
+            episodes = await tautulli.command(
+                client, "get_history", after=after, length=1, media_type="episode")
 
-        idx = 0
-        if JELLYFIN_KEY:
-            sessions_r = results[idx]; idx += 1
-            sessions_r.raise_for_status()
-            active = [s for s in sessions_r.json() if s.get("NowPlayingItem")]
-            transcodes   = sum(1 for s in active if s.get("TranscodingInfo"))
-            direct_plays = len(active) - transcodes
-            if active:
-                parts = []
-                if direct_plays: parts.append(f"{direct_plays} direct")
-                if transcodes:   parts.append(f"{transcodes} transcode")
-                detail = f" ({', '.join(parts)})" if parts else ""
-                out["info"].append(
-                    f"Jellyfin: {len(active)} active stream{'s' if len(active) != 1 else ''}{detail}"
-                )
-            else:
-                out["info"].append("Jellyfin: no active streams")
+        # Tautulli sends these counters as strings (e.g. stream_count "0"), so a
+        # truthiness test would treat idle as active. int() raises on garbage
+        # instead of silently reporting a zero count.
+        count = int(activity["stream_count"])
+        direct = (int(activity["stream_count_direct_play"])
+                  + int(activity["stream_count_direct_stream"]))
+        transcode = int(activity["stream_count_transcode"])
 
-        if JELLYSTAT_KEY:
-            stats_r = results[idx]
-            stats_r.raise_for_status()
-            views = stats_r.json()
-            total_7d = sum(v for v in views.values() if isinstance(v, (int, float)))
-            type_parts = [f"{k}: {v}" for k, v in views.items()
-                          if isinstance(v, (int, float)) and v > 0]
-            if total_7d > 0:
-                out["info"].append(
-                    f"Jellyfin (7d): {total_7d} plays"
-                    + (f" ({', '.join(type_parts)})" if type_parts else "")
-                )
+        if count:
+            parts = []
+            if direct:
+                parts.append(f"{direct} direct")
+            if transcode:
+                parts.append(f"{transcode} transcode")
+            detail = f" ({', '.join(parts)})" if parts else ""
+            out["info"].append(
+                f"Plex: {count} active stream{'s' if count != 1 else ''}{detail}"
+            )
+        else:
+            out["info"].append("Plex: no active streams")
+
+        total_plays = int(total["recordsFiltered"])
+        if total_plays > 0:
+            type_parts = []
+            movie_plays = int(movies["recordsFiltered"])
+            episode_plays = int(episodes["recordsFiltered"])
+            if movie_plays:
+                type_parts.append(f"movies: {movie_plays}")
+            if episode_plays:
+                type_parts.append(f"episodes: {episode_plays}")
+            out["info"].append(
+                f"Plex (7d): {total_plays} plays"
+                + (f" ({', '.join(type_parts)})" if type_parts else "")
+            )
 
     except Exception as e:
-        log.warning("check_jellystat failed: %s", e)
+        log.warning("check_plex failed: %s", e)
 
     return out

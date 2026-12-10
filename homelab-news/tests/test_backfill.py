@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 _root = logging.getLogger()
 _saved = (list(_root.handlers), _root.level)
 import backfill  # noqa: E402
+import lib  # noqa: E402
 _root.handlers[:] = _saved[0]
 _root.setLevel(_saved[1])
 
@@ -43,7 +44,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
 class ProcessDayTests(_Base):
     async def process(self, issues, **kw):
         loki = AsyncMock(return_value=issues)
-        news = AsyncMock(return_value=[{"headline": "H"}])
+        news = create_autospec(lib.generate_newspaper, return_value=[{"headline": "H"}])
         analysis = AsyncMock(return_value="analysis")
         with patch.object(backfill, "check_loki", loki), \
              patch.object(backfill, "generate_newspaper", news), \
