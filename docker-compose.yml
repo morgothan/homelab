@@ -135,7 +135,7 @@ services:
 ########## Portainer
 # Docker management UI with OIDC login via Authelia
   portainer:
-    image: portainer/portainer-ce:2.45.4
+    image: portainer/portainer-ce:2.45.5
     command: -H unix:///var/run/docker.sock
     container_name: portainer
     restart: unless-stopped
