@@ -88,10 +88,10 @@ experimental:
   plugins:
     traefik-modsecurity-plugin:
       moduleName: "github.com/madebymode/traefik-modsecurity-plugin"
-      version: "v1.6.0"
+      version: "v1.7.0"
     real-ip:
       moduleName: github.com/Paxxs/traefik-get-real-ip
-      version: "v1.0.3"
+      version: "v1.0.4"
     geoblock:
       moduleName: "github.com/PascalMinder/geoblock"
-      version: "v0.3.2"
+      version: "v0.3.9"
