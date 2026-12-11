@@ -645,6 +645,22 @@ class LibraryAdditionsWindowTests(unittest.TestCase):
         self.assertEqual(fetch.await_args.args[0],
                          datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc))
 
+    def test_midnight_close_out_keeps_the_previous_day(self):
+        now = datetime(2026, 12, 11, 5, 0, 30, tzinfo=timezone.utc)  # 00:00:30 EST
+        since = datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)  # 12-10 midnight
+        fetch = self._run_cycle(since, lib.TODAY_FILE, now)
+        self.assertEqual(fetch.await_args.args[0], since)
+
+
+class TodayEditionSinceTests(unittest.TestCase):
+    def test_midnight_tick_closes_out_the_previous_day(self):
+        import today
+        et = today._ET
+        self.assertEqual(today.edition_since(datetime(2026, 12, 11, 0, 0, 0, tzinfo=et)),
+                         datetime(2026, 12, 10, tzinfo=et))
+        self.assertEqual(today.edition_since(datetime(2026, 12, 11, 1, 0, 0, tzinfo=et)),
+                         datetime(2026, 12, 11, tzinfo=et))
+
 
 if __name__ == "__main__":
     unittest.main()

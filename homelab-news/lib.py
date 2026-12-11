@@ -478,11 +478,12 @@ async def run_news_cycle(since: datetime, target_file: str) -> None:
     )
 
     asn_suggestions = _suggest_asn_blocks(bans)
-    # Library additions cover only the current day (local midnight to now),
-    # independent of the shorter daily/rolling operational-log window used by
-    # the rest of the edition.
+    # Library additions cover only the edition's day (local midnight onward):
+    # the daily edition's own day (SINCE, which may be yesterday at the midnight
+    # close-out), the rolling edition's current day.
     media_events = (
-        await fetch_recent_media(_library_additions_since())
+        await fetch_recent_media(
+            _library_additions_since(since if target_file == TODAY_FILE else None))
         if features.media else []
     )
     if asn_suggestions:
