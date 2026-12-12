@@ -372,59 +372,59 @@ services:
 
 ########## Jellystat
 # Jellyfin watch history and statistics (Jellystat; Tautulli covers Plex)
-  jellystat-db:
-    image: postgres:15
-    container_name: jellystat-db
-    restart: unless-stopped
-    logging: *logging
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U jellystat"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    environment:
-      - POSTGRES_USER=jellystat
-      - POSTGRES_PASSWORD=${JELLYSTAT_DB_PASSWORD}
-      - POSTGRES_DB=jellystat
-    volumes:
-      - ${DOCKERDIR}/jellystat/db:/var/lib/postgresql/data
-    networks:
-      - ${DOCKERNET}
-
-  jellystat:
-    image: cyfershepard/jellystat:latest
-    container_name: jellystat
-    restart: unless-stopped
-    logging: *logging
-    depends_on:
-      jellystat-db:
-        condition: service_healthy
-    environment:
-      - POSTGRES_USER=jellystat
-      - POSTGRES_PASSWORD=${JELLYSTAT_DB_PASSWORD}
-      - POSTGRES_IP=jellystat-db
-      - POSTGRES_PORT=5432
-      - JWT_SECRET=${JELLYSTAT_JWT_SECRET}
-    volumes:
-      - ${DOCKERDIR}/jellystat/data:/app/backend/backup-data
-    networks:
-      - ${DOCKERNET}
-    labels:
-      - traefik.enable=true
-      - traefik.http.routers.jellystat-http.entrypoints=https
-      - traefik.http.routers.jellystat-http.rule=Host(`jellystat.${DOMAIN}`)
-      - traefik.http.routers.jellystat-http.middlewares=chain-authelia-nowaf@file
-      - traefik.http.routers.jellystat-http.service=jellystat
-      - traefik.http.routers.jellystat-http.tls.certresolver=letsencrypt
-      - traefik.http.routers.jellystat-http.tls.domains[0].main=${DOMAIN}
-      - traefik.http.routers.jellystat-http.tls.domains[0].sans=*.${DOMAIN}
-      - traefik.http.services.jellystat.loadbalancer.server.port=3000
-        #local access
-      - traefik.http.routers.jellystat-http-local.entrypoints=http
-      - traefik.http.routers.jellystat-http-local.rule=Host(`jellystat.${LOCAL}`)
-      - traefik.http.routers.jellystat-http-local.service=jellystat
-
+#  jellystat-db:
+#    image: postgres:15
+#    container_name: jellystat-db
+#    restart: unless-stopped
+#    logging: *logging
+#    healthcheck:
+#      test: ["CMD-SHELL", "pg_isready -U jellystat"]
+#      interval: 10s
+#      timeout: 5s
+#      retries: 5
+#      start_period: 10s
+#    environment:
+#      - POSTGRES_USER=jellystat
+#      - POSTGRES_PASSWORD=${JELLYSTAT_DB_PASSWORD}
+#      - POSTGRES_DB=jellystat
+#    volumes:
+#      - ${DOCKERDIR}/jellystat/db:/var/lib/postgresql/data
+#    networks:
+#      - ${DOCKERNET}
+#
+#  jellystat:
+#    image: cyfershepard/jellystat:latest
+#    container_name: jellystat
+#    restart: unless-stopped
+#    logging: *logging
+#    depends_on:
+#      jellystat-db:
+#        condition: service_healthy
+#    environment:
+#      - POSTGRES_USER=jellystat
+#      - POSTGRES_PASSWORD=${JELLYSTAT_DB_PASSWORD}
+#      - POSTGRES_IP=jellystat-db
+#      - POSTGRES_PORT=5432
+#      - JWT_SECRET=${JELLYSTAT_JWT_SECRET}
+#    volumes:
+#      - ${DOCKERDIR}/jellystat/data:/app/backend/backup-data
+#    networks:
+#      - ${DOCKERNET}
+#    labels:
+#      - traefik.enable=true
+#      - traefik.http.routers.jellystat-http.entrypoints=https
+#      - traefik.http.routers.jellystat-http.rule=Host(`jellystat.${DOMAIN}`)
+#      - traefik.http.routers.jellystat-http.middlewares=chain-authelia-nowaf@file
+#      - traefik.http.routers.jellystat-http.service=jellystat
+#      - traefik.http.routers.jellystat-http.tls.certresolver=letsencrypt
+#      - traefik.http.routers.jellystat-http.tls.domains[0].main=${DOMAIN}
+#      - traefik.http.routers.jellystat-http.tls.domains[0].sans=*.${DOMAIN}
+#      - traefik.http.services.jellystat.loadbalancer.server.port=3000
+#        #local access
+#      - traefik.http.routers.jellystat-http-local.entrypoints=http
+#      - traefik.http.routers.jellystat-http-local.rule=Host(`jellystat.${LOCAL}`)
+#      - traefik.http.routers.jellystat-http-local.service=jellystat
+#
 ########## Tautulli
 # Plex watch history and statistics; monitors the Plex server on smsf
   tautulli:
