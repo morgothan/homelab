@@ -20,6 +20,6 @@ prowlarr:
   url: http://your-nas-ip:port
   api_key: your_prowlarr_api_key
 
-overseerr:
+seerr:
   url: http://overseerr:5055
-  api_key: your_overseerr_api_key
+  api_key: your_seerr_api_key

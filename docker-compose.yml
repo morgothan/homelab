@@ -1052,7 +1052,7 @@ services:
     networks: 
       - ${DOCKERNET} 
     volumes:
-      - ${DOCKERDIR}/scraparr/config.yaml:/scraparr/config/config.yaml
+      - ${DOCKERDIR}/scraparr:/app/src/scraparr/config
 ########## NZBGet Exporter
 # Exports NZBGet download queue metrics to Prometheus
   nzbget_exporter:
