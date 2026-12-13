@@ -529,8 +529,6 @@ services:
       - OIDC_SYNOLOGY_CLIENT_SECRET
       - OIDC_OPENBAO_CLIENT_ID
       - OIDC_OPENBAO_CLIENT_SECRET
-      - OIDC_JELLYFIN_CLIENT_ID
-      - OIDC_JELLYFIN_CLIENT_SECRET
       - OIDC_HERMES_CLIENT_ID
       - OIDC_HERMES_CLIENT_SECRET
     secrets:
@@ -576,7 +574,7 @@ services:
 # One-way configuration sync from primary DNS to the independent secondary.
 # DHCP is intentionally excluded; UniFi remains the DHCP authority.
   adguardhome-sync:
-    image: ghcr.io/bakito/adguardhome-sync:v0.10.2
+    image: ghcr.io/bakito/adguardhome-sync:v0.10.3
     container_name: adguardhome-sync
     restart: unless-stopped
     logging: *logging
@@ -601,7 +599,7 @@ services:
 # Same, kids pair: dns.kids → kids secondary (CT112). Neither kids instance has web auth.
 # Host rebuild/backup for all four DNS hosts lives in ansible/dns.yml + dns-backup.yml.
   adguardhome-sync-kids:
-    image: ghcr.io/bakito/adguardhome-sync:v0.10.2
+    image: ghcr.io/bakito/adguardhome-sync:v0.10.3
     container_name: adguardhome-sync-kids
     restart: unless-stopped
     logging: *logging
@@ -700,7 +698,7 @@ services:
 ########## Redis Exporter
 # Exports Redis metrics to Prometheus
   redis-exporter:
-    image: oliver006/redis_exporter:v1.99.0
+    image: oliver006/redis_exporter:v1.100.0
     container_name: redis-exporter
     depends_on:
       - redis
@@ -871,7 +869,7 @@ services:
       - traefik.http.services.peanut.loadbalancer.server.port=8080
 
 ########## Overseerr
-# Media request management for Jellyfin — integrates with Radarr and Sonarr
+# Media request management for Plex — integrates with Radarr and Sonarr
   overseerr:
 #    image: sctx/overseerr:latest
     image: ghcr.io/seerr-team/seerr:v3.5.2
@@ -1123,7 +1121,7 @@ services:
 ########## Mealie
 # Recipe manager with OIDC login via Authelia, no password login
   mealie:
-    image: ghcr.io/mealie-recipes/mealie:v3.32.0 #
+    image: ghcr.io/mealie-recipes/mealie:v3.33.0 #
     container_name: mealie
     restart: unless-stopped
     logging: *logging
