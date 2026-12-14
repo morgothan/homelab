@@ -97,6 +97,14 @@ CONCERNING = re.compile(
 
 _ERROR_TOKEN = re.compile(r"\b(?:error|critical|fatal)\b", re.I)
 _ERROR_ZERO_FIELD = re.compile(r"\b(?:error|critical|fatal)\b\s*[:=]\s*0(?![\w.])", re.I)
+# JSON/structured logs also use a null/false value to mean "no error". The quote
+# may be backslash-escaped: TrueNAS audit puts its event payload in a JSON string,
+# producing \"error\": null inside the outer record. Without this, the literal word
+# "error" makes a successful audit record look like a fault.
+_NULL_ERROR_FIELD = re.compile(
+    r'\b(?:error|critical|fatal)\b\\?["\']?\s*[:=]\s*(?:null|none|false)(?![\w.])',
+    re.I,
+)
 
 
 def _is_error_level(line: str) -> bool:
@@ -248,14 +256,15 @@ def _collect_issues(source: str, lines: list) -> tuple[list[dict], dict[str, int
         line = redact_text(_strip_ansi(_extract_text(_fix_waf_client_ip(raw_line.strip()))))
         if not line or len(line) < 8:
             continue
-        if not CONCERNING.search(line):
+        screen = _NULL_ERROR_FIELD.sub("", line)
+        if not CONCERNING.search(screen):
             continue
         if NOISE.search(line):
             continue
         key = _dedup_key(source, line)
         seen[key] += 1
         if seen[key] == 1:
-            level = "error" if _is_error_level(line) else "warn"
+            level = "error" if _is_error_level(screen) else "warn"
             issue = {"source": source, "level": level,
                      "message": line[:300], "_key": key}
             if observed_at:

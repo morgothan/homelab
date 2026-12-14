@@ -97,6 +97,46 @@ class CorrelationTests(unittest.TestCase):
 
         self.assertEqual(issues[0]["level"], "error")
 
+    def test_null_error_field_is_not_an_issue(self):
+        # TrueNAS audit packs its event payload into a JSON string, so the null
+        # error field arrives as \"error\": null inside the outer record.
+        line = (
+            '@cee:{"TNAUDIT": {"aid": "x", "addr": "203.0.113.10", "user": "admin", '
+            '"svc": "MIDDLEWARE", "event": "AUTHENTICATION", "event_data": '
+            '"{\\"credentials\\": {\\"credentials\\": \\"UNIX_SOCKET\\"}, \\"error\\": null}", '
+            '"success": true}}'
+        )
+
+        issues, _ = _collect_issues("example-nas", [line])
+
+        self.assertEqual(issues, [])
+
+    def test_plain_null_error_field_is_not_an_issue(self):
+        issues, _ = _collect_issues("example", ['{"msg": "request done", "error": null}'])
+
+        self.assertEqual(issues, [])
+
+    def test_null_error_field_does_not_hide_other_failures(self):
+        line = '{"msg": "failed to authenticate", "error": null}'
+
+        issues, _ = _collect_issues("example", [line])
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["level"], "warn")
+
+    def test_failed_audit_with_error_string_is_error_level(self):
+        line = (
+            '@cee:{"TNAUDIT": {"aid": "x", "addr": "203.0.113.12", "user": ".UNAUTHENTICATED", '
+            '"svc": "MIDDLEWARE", "event": "AUTHENTICATION", "event_data": '
+            '"{\\"credentials\\": {\\"credentials\\": \\"LOGIN_PASSWORD\\"}, '
+            '\\"error\\": \\"Authentication failed\\"}", "success": false}}'
+        )
+
+        issues, _ = _collect_issues("example-nas", [line])
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["level"], "error")
+
     def test_nonzero_error_field_still_sets_error_level(self):
         issues, _ = _collect_issues("traefik", ["request error: 5"])
 
