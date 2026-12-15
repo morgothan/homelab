@@ -426,6 +426,26 @@ class JellyfinLogNoiseTests(unittest.TestCase):
         issues, _ = _collect_issues("upstairs-u7-pro", [message])
         self.assertEqual(issues, [])
 
+    def test_unpoller_session_reauth_info_is_noise(self):
+        message = (
+            "2026/12/10 10:15:30 [INFO] Re-authenticating to UniFi Controller "
+            "https://controller.example.test (poll error: unifi.GetDevices(https://controller.example.test): "
+            "https://controller.example.test/proxy/network/api/s/default/stat/device: "
+            "401 Unauthorized: invalid status code from server)"
+        )
+        issues, _ = _collect_issues("unifi-poller", [message])
+        self.assertEqual(issues, [])
+
+    def test_unpoller_real_error_remains_alertable(self):
+        message = (
+            "2026/12/10 21:28:27 [ERROR] Failed to collect events from controller "
+            "https://controller.example.test: unifi.GetSites(): controller: "
+            "https://controller.example.test/proxy/network/api/stat/sites: 401 Unauthorized: "
+            "invalid status code from server"
+        )
+        issues, _ = _collect_issues("unifi-poller", [message])
+        self.assertEqual(len(issues), 1)
+
     def test_dhcp_probe_explicit_failure_remains_alertable(self):
         message = "mcad[5162]: probe-runner.probe_runner_dispatch(): [dhcpv6] failed ifname=eth8"
         issues, _ = _collect_issues("edge-udm-pro-max", [message])

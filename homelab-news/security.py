@@ -82,6 +82,10 @@ NOISE = re.compile(
     r'|probe_runner_dispatch\(\):\s*\[\w+\]\s*start'
     r'|smartctl failed device=\S+ err="exit status 2"'
     r'|"event_type":"soft fail"'
+    # unpoller emits this INFO line when the UniFi OS session token expires
+    # (~every 2h) or a transient controller poll fails; it re-authenticates,
+    # waits 500ms, retries, and succeeds. Persistent failures log [ERROR] lines.
+    r'|\[INFO\] Re-authenticating to UniFi Controller .*\(poll error: .*\)'
     # Jellyfin logs the full ffmpeg command at INFO level.  The literal
     # "-loglevel error" is an ffmpeg argument, not the severity of this line.
     r'|\[INF\].*\b(?:ffmpeg|ffprobe)\b.*-loglevel error\b',
