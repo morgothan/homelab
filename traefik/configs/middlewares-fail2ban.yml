@@ -3,6 +3,7 @@ http:
     fail2ban:
       plugin:
         fail2ban:
+          logLevel: INFO
           sourceCriterion:
             requestHeaderName: "Cf-Connecting-Ip"
           allowlist:
@@ -24,6 +25,7 @@ http:
     fail2ban-auth:
       plugin:
         fail2ban:
+          logLevel: INFO
           sourceCriterion:
             requestHeaderName: "Cf-Connecting-Ip"
           allowlist:

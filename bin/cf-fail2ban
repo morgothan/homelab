@@ -460,13 +460,16 @@ def parse_ban_events(lines):
         line = line.strip()
         if "FailToBan" not in line:
             continue
-        if not line.startswith("{"):
+        # v0.11.0 logs via Traefik's logger, which wraps the JSON in a console line
+        start, end = line.find("{"), line.rfind("}")
+        if start < 0 or end < start:
             continue
         try:
-            entry = json.loads(line)
+            entry = json.loads(line[start:end + 1])
         except json.JSONDecodeError:
             continue
-        if entry.get("msg") != "Plugin: FailToBan: IP blocked":
+        # v0.11.0 moved "IP blocked" to DEBUG; "IP banned" (INFO, needs logLevel: INFO) replaces it
+        if entry.get("msg") not in ("Plugin: FailToBan: IP blocked", "Plugin: FailToBan: IP banned"):
             continue
         ip = entry.get("ip", "").strip()
         if ip:
