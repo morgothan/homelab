@@ -14,7 +14,7 @@ A self-hosted homelab running on a Proxmox LXC. All services are exposed through
 | Proxmox LXC 110 (secondary DNS) | Secondary DNS | Independent AdGuard Home + Unbound; config synchronized from primary |
 | Raspberry Pi (kids DNS) | Kids DNS | AdGuard Home with child-safety filters |
 | Raspberry Pi (monitoring) | Monitoring hub | Beszel — independent of Proxmox |
-| Intel NUC | Media server | Jellyfin as systemd service, Intel Arc iGPU for HW transcoding |
+| Intel NUC | Former media server | Jellyfin CT104 retired 2026-12-12; media now on Plex (smsf) |
 | TrueNAS | Primary NAS | Xeon Silver, 251 GB RAM, 218 TB pool |
 | Synology | Legacy NAS | Still online, not primary |
 | HA Yellow | Home automation | IoT VLAN; voice pipeline, B&O speakers, 3D printer |
@@ -253,13 +253,12 @@ docker run authelia/authelia:latest authelia crypto hash generate pbkdf2 \
 
 | Service | Purpose |
 |---------|---------|
-| Jellyfin | Media server (NUC, systemd — not Docker) |
+| Plex | Media server (smsf NAS) |
 | Sonarr | TV automation |
 | Radarr | Movie automation |
 | NZBGet | Usenet downloader |
 | Tdarr | Video transcoding |
 | Seerr (container name `overseerr`) | Media requests; availability webhooks feed Homelab News |
-| Jellystat | Jellyfin watch history and statistics |
 | ErsatzTV | Virtual TV channels (IoT VLAN LXC) |
 
 ### Services
