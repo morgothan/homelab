@@ -402,31 +402,30 @@ async def check_beszel_update() -> dict:
 # upstream heads used by the update checks. It ends with `true` so the probe's
 # exit status reflects the SSH transport, not the last optional command.
 _INFERENCE_PROBE_COMMAND = r"""
-echo "==UNIT_TF"; systemctl is-active tensorfold-tp2 2>/dev/null || true
+echo "==UNIT_TF"; s=$(systemctl is-active dsv41-mia 2>/dev/null); [ "$s" = active ] || s=$(systemctl is-active tensorfold-tp2 2>/dev/null); echo "$s"
 echo "==UNIT_VLLM"; systemctl is-active sparkrun-deepseek 2>/dev/null || true
 echo "==UNIT_VLLM_USER"; systemctl --user is-active vllm 2>/dev/null || true
-echo "==CTR_TF"; docker ps --format '{{.Names}}' 2>/dev/null | grep -x tp2-lane || true
+echo "==CTR_TF"; docker ps --format '{{.Names}}' 2>/dev/null | grep -xE 'dsv41-1017-exl3-tf|tp2-lane' || true
 echo "==CTR_VLLM"; docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^node_[0-9]+' || true
 echo "==MODELS"; curl -s -m 8 http://127.0.0.1:8000/v1/models 2>/dev/null || true; echo
-# The live lane is the unit's WorkingDirectory (~/tf1017/v073/lane; ~/tf1017/lane on the v0.6.1 rollback); engine-bin,
-# engine and the kit checkout sit beside it.
-L=$(systemctl show -p WorkingDirectory --value tensorfold-tp2 2>/dev/null); L=${L:-$HOME/tf1017/lane}
-E=$(bash -c '. "$1/config.env" >/dev/null 2>&1; echo "$ENGINE_DIR"' _ "$L"); E=${E:-$L/../engine-bin}
-echo "==TF_VER"; "$E/tensorfold-native" --version 2>/dev/null || true
-echo "==TF_HEAD"; git -C "$L/../engine" rev-parse --short=8 HEAD 2>/dev/null || true
-echo "==KIT_TAG"; git -C "$L/../kit-repo" describe --tags --exact-match 2>/dev/null || grep -o -- '--branch v[0-9][0-9.]*' "$L/prep-assemble.sh" 2>/dev/null | head -1 | sed 's/--branch //' || true
+# Live since 2026-12-15: Mia's recipe checkout (dsv41-mia unit's WorkingDirectory, ~/mia1214). It pins the engine
+# (ashhart/TensorFold @ TF_REF + its patches), so the recipe repo's main is the one thing to track.
+R=$(systemctl show -p WorkingDirectory --value dsv41-mia 2>/dev/null); R=${R:-$HOME/mia1214}
+echo "==TF_VER"; bash -c 'cd "$1" && . scripts/config.sh >/dev/null 2>&1 && echo "TensorFold ${TF_REF:0:8}"' _ "$R" 2>/dev/null || true
+echo "==TF_HEAD"; git -C "$R" rev-parse --short=8 HEAD 2>/dev/null || true
+echo "==KIT_TAG"
 echo "==VLLM_BUILD"; node=$(docker ps -q -f name=node_0 2>/dev/null | head -1); [ -n "$node" ] && docker exec "$node" /opt/env/bin/python -c 'import vllm; print(vllm.__version__)' 2>/dev/null || true
 echo "==SPARKRUN"; "$HOME/.local/bin/sparkrun" --version 2>/dev/null | head -1 || true
-echo "==TF_UPSTREAM"; upstream=$(git ls-remote https://github.com/bertholomus/TensorFold refs/heads/deepseek-v41-zig-tp2 2>/dev/null | cut -f1); echo "$upstream"
-echo "==TF_UPSTREAM_LOCAL"; if [ -n "$upstream" ] && git -C "$L/../engine" merge-base --is-ancestor "$upstream" HEAD 2>/dev/null; then echo yes; fi
-echo "==KIT_TAGS"; git ls-remote --tags https://github.com/bertholomus/deepseek-v4.1-tensorfold-tp2-2xgb10 'refs/tags/v*' 2>/dev/null | sed 's#.*refs/tags/##; s/\^{}//' | sort -u || true
+echo "==TF_UPSTREAM"; upstream=$(git ls-remote https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks refs/heads/main 2>/dev/null | cut -f1); echo "$upstream"
+echo "==TF_UPSTREAM_LOCAL"; if [ -n "$upstream" ] && git -C "$R" merge-base --is-ancestor "$upstream" HEAD 2>/dev/null; then echo yes; fi
+echo "==KIT_TAGS"
 echo "==END"
 true
 """
 
 _INFERENCE_LABELS = {"tensorfold": "TensorFold TP2", "vllm": "vLLM"}
 _ACTIVE_UNIT_STATES = {"active", "activating", "reloading"}
-_TENSORFOLD_BRANCH = "deepseek-v41-zig-tp2"
+_TENSORFOLD_BRANCH = "main"  # MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks
 
 
 _PROBE_SECTION_RE = re.compile(r"==([A-Z][A-Z0-9_]*)")
@@ -507,7 +506,7 @@ def _tensorfold_current_version(probe: dict[str, str]) -> str:
 
 
 def _tensorfold_update_entries(probe: dict[str, str]) -> list[dict]:
-    """Compare the live TensorFold engine and kit with their upstream refs.
+    """Compare the live Mia recipe checkout (and, on the old kit lanes, the kit tag) with upstream.
 
     The lane builds the engine from a branch carrying local patches, so the
     local head need not exist upstream. A remote head is an update only when it
@@ -520,12 +519,14 @@ def _tensorfold_update_entries(probe: dict[str, str]) -> list[dict]:
     contained = probe.get("TF_UPSTREAM_LOCAL", "").strip() == "yes"
     if head and upstream and not upstream.lower().startswith(head.lower()) and not contained:
         entries.append({
-            "app":             "TensorFold engine",
-            "current_version": head,
+            "app":             "Mia 1214 recipe",
+            # The recipe pins the engine (TF_REF), so show the pin too: an engine bump arrives as a recipe commit.
+            "current_version": ", ".join(p for p in (f"recipe {head}", probe.get("TF_VER", "").strip()) if p),
             "new_version":     upstream[:8],
             "changelog_analysis": (
-                f"Upstream {_TENSORFOLD_BRANCH} moved to {upstream[:8]}. Review with "
-                f"`git fetch && git log --oneline {head}..origin/{_TENSORFOLD_BRANCH}` before rebuilding."
+                f"Mia's 1214 recipe {_TENSORFOLD_BRANCH} moved to {upstream[:8]}. Review on spark1 with "
+                f"`git -C ~/mia1214 fetch && git -C ~/mia1214 log --oneline {head}..origin/{_TENSORFOLD_BRANCH}` "
+                f"(and CHANGELOG.md) before pulling; see tensorfold-tp2/mia1214/README.md."
             ),
         })
 

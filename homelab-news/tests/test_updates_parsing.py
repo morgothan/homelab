@@ -87,7 +87,7 @@ class TensorfoldTests(unittest.TestCase):
     def test_engine_update_when_upstream_differs(self):
         entries = updates._tensorfold_update_entries(
             {"TF_HEAD": "abcd1234", "TF_UPSTREAM": "ffff0000" + "0" * 32})
-        self.assertEqual([e["app"] for e in entries], ["TensorFold engine"])
+        self.assertEqual([e["app"] for e in entries], ["Mia 1214 recipe"])
         self.assertEqual(entries[0]["new_version"], "ffff0000")
 
     def test_engine_no_update_when_same_or_contained(self):
@@ -370,7 +370,7 @@ class InferenceCheckTests(_CheckBase):
         self.assertEqual(result["status"], "done")
         self.assertEqual(result["engine"], "tensorfold")
         self.assertEqual(result["current_version"], "0.7.4, engine abcd1234, kit v0.7.4")
-        self.assertEqual([u["app"] for u in result["updates"]], ["TensorFold engine", "TensorFold kit"])
+        self.assertEqual([u["app"] for u in result["updates"]], ["Mia 1214 recipe", "TensorFold kit"])
 
     async def test_vllm_serving_checks_sparkrun(self):
         models = json.dumps({"data": [{"id": "m", "owned_by": "vllm"}]})

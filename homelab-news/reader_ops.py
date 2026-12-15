@@ -49,16 +49,13 @@ _SOURCE_HOWTO = {
     "TrueNAS Scale":   "TrueNAS UI → System → Update (reboots the NAS), or: midclt call update.update",
     "Home Assistant":  "HA UI → Settings → System → Updates → Update",
     "Beszel":          "SSH to the Beszel host: docker compose pull beszel && docker compose up -d beszel",
-    "TensorFold TP2":  f"TensorFold TP2 is built from source on the spark cluster "
-                        f"(systemd: tensorfold-tp2 on spark1, engine from bertholomus/TensorFold, "
-                        f"kit from the recipe repo, model deepseek-v4.1-flash). Engine update: in "
-                        f"~tf1017/engine, fetch and check out the newer branch commit, re-apply "
-                        f"patches/000{{1-3}}.patch (git am), rebuild with prep-build.sh, rsync "
-                        f"engine-bin to spark2, then sudo systemctl restart tensorfold-tp2. Kit update: "
-                        f"bump --branch in prep-assemble.sh, re-run prep-assemble.sh, and verify with "
-                        f"tools/verify_kit.sh on both nodes. Rollback to vLLM: "
-                        f"sudo systemctl disable --now tensorfold-tp2 && "
-                        f"sudo systemctl enable --now sparkrun-deepseek.",
+    "TensorFold TP2":  f"TensorFold runs from Mia's DeepSeek-V4.1-Flash-1214 2x DGX Spark recipe "
+                        f"(systemd: dsv41-mia on spark1, checkout ~/mia1214, homelab settings in "
+                        f"scripts/local.sh, model deepseek-v4.1-flash). Update: on spark1, "
+                        f"git -C ~/mia1214 pull, read CHANGELOG.md, then sudo systemctl stop dsv41-mia && "
+                        f"cd ~/mia1214 && ./scripts/prepare.sh (rebuilds the image only if patches changed) "
+                        f"&& sudo systemctl start dsv41-mia; validate with ~/tf1214/lane/smoke.py. "
+                        f"Rollback to the previous lane: see tensorfold-tp2/mia1214/README.md.",
     "vLLM":            f"Distributed vLLM is the spark cluster's rollback path "
                         f"(systemd: sparkrun-deepseek on spark1, recipe @spark-arena/c236b076..., "
                         f"model deepseek-v4-flash-0731). Update the sparkrun CLI: SSH to spark.{LOCAL} "
@@ -68,7 +65,7 @@ _SOURCE_HOWTO = {
                         f"--served-model-name <name> --service-name sparkrun-deepseek --install, and "
                         f"sudo systemctl restart sparkrun-deepseek. Return to TensorFold: "
                         f"sudo systemctl disable --now sparkrun-deepseek && "
-                        f"sudo systemctl enable --now tensorfold-tp2.",
+                        f"sudo systemctl enable --now dsv41-mia.",
     "DGX Spark":       f"SSH to spark.{LOCAL}: sudo apt update && sudo apt upgrade "
                         "(NVIDIA driver/CUDA packages — review before rebooting)",
     "Traefik Plugins": "Bump the version: field for the plugin in traefik/traefik.yml, "

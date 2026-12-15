@@ -106,10 +106,10 @@ class TensorFoldUpdateTests(unittest.TestCase):
             "TF_UPSTREAM_LOCAL": "",
         })
         self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]["app"], "TensorFold engine")
-        self.assertEqual(entries[0]["current_version"], _HEAD)
+        self.assertEqual(entries[0]["app"], "Mia 1214 recipe")
+        self.assertEqual(entries[0]["current_version"], f"recipe {_HEAD}")
         self.assertEqual(entries[0]["new_version"], _UPSTREAM[:8])
-        self.assertIn("deepseek-v41-zig", entries[0]["changelog_analysis"])
+        self.assertIn("mia1214", entries[0]["changelog_analysis"])
 
     def test_contained_upstream_commit_is_not_an_update(self):
         entries = updates._tensorfold_update_entries({
@@ -151,7 +151,7 @@ class TensorFoldUpdateTests(unittest.TestCase):
             "KIT_TAGS": "v0.7.3",
         })
         self.assertEqual([entry["app"] for entry in entries],
-                         ["TensorFold engine", "TensorFold kit"])
+                         ["Mia 1214 recipe", "TensorFold kit"])
 
 
 class CheckInferenceUpdateTests(unittest.TestCase):
@@ -178,7 +178,7 @@ class CheckInferenceUpdateTests(unittest.TestCase):
         self.assertEqual(result["engine"], "tensorfold")
         self.assertIn("engine 3529ba92", result["current_version"])
         self.assertEqual([update["app"] for update in result["updates"]],
-                         ["TensorFold engine", "TensorFold kit"])
+                         ["Mia 1214 recipe", "TensorFold kit"])
         self.assertIn(result["label"], _SOURCE_HOWTO)
 
     def test_tensorfold_serving_without_updates_is_current(self):
