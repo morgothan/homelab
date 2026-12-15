@@ -94,41 +94,63 @@ describe("WirePage", () => {
 
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toMatch(/\/api\/reader\/wire$/);
-    const headlines = [...container.querySelectorAll(".wire-headline")]
+    const headlines = [...container.querySelectorAll(".article-headline")]
       .map((node) => node.textContent);
     expect(headlines).toEqual(["Wire Lead", "Wire Second", "Wire Third"]);
-    expect(container.querySelector(".wire-lead .wire-headline")!.textContent).toBe("Wire Lead");
-    expect(container.querySelector(".wire-lead .wire-kicker")!.textContent).toBe("Lead Story");
+    expect(container.querySelector(".edition-lead .article-headline")!.textContent).toBe("Wire Lead");
+    expect(container.querySelector(".edition-lead .article-kicker")!.textContent).toBe("Lead Story");
     expect([...container.querySelectorAll(".wire-alert")].map((node) => node.textContent))
       .toEqual(["Disk almost full", "lab-monitor: LXC down"]);
     expect(container.querySelector(".wire-checked")!.textContent)
       .toBe("Last checked 2026-11-27 10:30 UTC");
   });
 
-  it("renders error, update, and current source rows", async () => {
+  it("groups sources into attention blocks and an up-to-date list", async () => {
     stubFetch(WIRE);
     const container = mount();
     await settle();
 
-    const rows = [...container.querySelectorAll(".wire-source")];
-    expect(rows).toHaveLength(3);
+    expect(container.querySelector(".wire-status-summary")!.textContent)
+      .toBe("3 sources checked at 10:30 · 1 failed · 1 with updates · 1 up to date");
+    expect([...container.querySelectorAll(".wire-panel-subtitle")].map((node) => node.textContent))
+      .toEqual(["Needs Attention", "Image Updates", "Up to Date"]);
 
-    expect(rows[0].querySelector(".wire-source-label")!.textContent).toContain("AdGuard Home");
-    expect(rows[0].querySelector(".wire-source-label")!.textContent).toContain("10:00");
-    expect(rows[0].querySelector(".wire-source-detail")!.textContent)
-      .toBe("adguardhome → 0.107.60");
-    expect(rows[0].classList.contains("wire-source--update")).toBe(true);
-    expect(rows[0].querySelector(".wire-source-detail")!.getAttribute("title"))
-      .toBeNull();
+    const blocks = [...container.querySelectorAll(".wire-status-block")];
+    expect(blocks).toHaveLength(3);
 
-    expect(rows[1].querySelector(".wire-source-label")!.textContent).toContain("Plex");
-    expect(rows[1].querySelector(".wire-source-detail")!.textContent)
+    const [errorBlock, updateBlock] = blocks;
+    expect(errorBlock.querySelector(".wire-status-name")!.textContent).toBe("Plex");
+    expect(errorBlock.querySelector(".wire-status-time")!.textContent).toBe("09:00");
+    expect(errorBlock.querySelector(".wire-status-failure")!.textContent)
       .toBe("⚠ check failed: connection timed out");
-    expect(rows[1].classList.contains("wire-source--error")).toBe(true);
 
-    expect(rows[2].querySelector(".wire-source-label")!.textContent).toBe("Traefik");
-    expect(rows[2].querySelector(".wire-source-detail")!.textContent).toBe("✓ current");
-    expect(rows[2].classList.contains("wire-source--current")).toBe(true);
+    expect(updateBlock.querySelector(".wire-status-name")!.textContent).toBe("AdGuard Home");
+    expect(updateBlock.querySelector(".wire-status-time")!.textContent).toBe("10:00");
+    const row = updateBlock.querySelector(".wire-update-row")!;
+    expect(row.querySelector(".wire-update-pkg")!.textContent).toBe("adguardhome");
+    expect(row.querySelector(".wire-update-ver")!.textContent).toBe("0.107.60");
+
+    const clearItems = [...container.querySelectorAll(".wire-clear-list li")];
+    expect(clearItems).toHaveLength(1);
+    expect(clearItems[0].textContent).toContain("Traefik");
+    expect(clearItems[0].querySelector(".wire-clear-mark")!.textContent).toBe("✓");
+  });
+
+  it("shows Updates Available without a failure count when no source errored", async () => {
+    stubFetch({
+      ...WIRE,
+      sources: [
+        WIRE.sources[0],
+        { label: "Traefik", status: "current", ts: "", updates: [], error: "" },
+      ],
+    });
+    const container = mount();
+    await settle();
+
+    expect(container.querySelector(".wire-status-summary")!.textContent)
+      .toBe("2 sources checked at 10:30 · 1 with updates · 1 up to date");
+    expect([...container.querySelectorAll(".wire-panel-subtitle")].map((node) => node.textContent))
+      .toEqual(["Updates Available", "Image Updates", "Up to Date"]);
   });
 
   it("cycles column kickers instead of repeating the section header", async () => {
@@ -136,9 +158,9 @@ describe("WirePage", () => {
     const container = mount();
     await settle();
 
-    const section = container.querySelector(".wire-section")!;
-    const sectionName = section.querySelector(".wire-section-name")!.textContent!;
-    const kickers = [...section.querySelectorAll(".wire-kicker")]
+    const section = container.querySelector(".edition-section")!;
+    const sectionName = section.querySelector(".edition-section-name")!.textContent!;
+    const kickers = [...section.querySelectorAll(".article-kicker")]
       .map((node) => node.textContent);
     expect(kickers).toEqual(["Report", "Update"]);
     expect(kickers).not.toContain(sectionName);
@@ -149,13 +171,12 @@ describe("WirePage", () => {
     const container = mount();
     await settle();
 
-    const rows = [...container.querySelectorAll(".wire-docker")];
-    expect(rows).toHaveLength(1);
-    const label = rows[0].querySelector(".wire-docker-label")!;
+    const label = container.querySelector(".wire-status-block .wire-docker-label")!;
+    const block = label.closest(".wire-status-block")!;
     expect(label.textContent).toBe("traefik.example.invalid/mealie");
     expect(label.getAttribute("title")).toBe(WIRE.docker_updates[0].howto);
-    expect(rows[0].querySelector(".wire-docker-image")!.textContent)
-      .toBe("mealie:latest → v3.1");
+    expect(block.querySelector(".wire-docker-image")!.textContent).toBe("mealie:latest");
+    expect(block.querySelector(".wire-update-ver")!.textContent).toBe("→ v3.1");
   });
 
   it("refreshes the wire every hour", async () => {
@@ -206,6 +227,6 @@ describe("WirePage", () => {
 
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(container.querySelector(".wire-error")).toBeNull();
-    expect(container.querySelector(".wire-headline")).not.toBeNull();
+    expect(container.querySelector(".article-headline")).not.toBeNull();
   });
 });

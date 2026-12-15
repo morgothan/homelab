@@ -946,72 +946,8 @@ button:focus-visible {
   padding-top: 18px;
 }
 
-.wire-article--lead {
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--rule);
-}
-
-.wire-kicker {
-  margin: 0 0 6px;
-  font-family: var(--sans);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
-.wire-headline {
-  margin: 0;
-  font-family: var(--display);
-  font-weight: 700;
-  font-size: clamp(1.2rem, 2vw, 1.6rem);
-  line-height: 1.15;
-  letter-spacing: -0.01em;
-}
-
-.wire-article--lead .wire-headline {
-  font-size: clamp(2.2rem, 4vw, 3rem);
-  line-height: 1.08;
-}
-
-.wire-blurb {
-  max-width: 46em;
-  margin: 8px 0 0;
-  font-size: 1rem;
-  line-height: 1.6;
-}
-
-.wire-sections {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 24px;
-  margin-top: 20px;
-}
-
-.wire-section {
-  padding-left: 20px;
-  border-left: 1px solid var(--rule);
-}
-
-.wire-section:first-child {
-  padding-left: 0;
-  border-left: none;
-}
-
-.wire-section-name {
-  margin: 0 0 10px;
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.wire-article + .wire-article {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
+.wire-articles .edition-lead {
+  margin-top: 0;
 }
 
 .wire-status {
@@ -1020,8 +956,27 @@ button:focus-visible {
   border-top: 1px solid var(--rule-strong);
 }
 
+.wire-status-summary {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.wire-status-warn {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.wire-status-fail {
+  color: var(--error);
+  font-weight: 700;
+}
+
 .wire-panel-subtitle {
-  margin: 20px 0 8px;
+  margin: 24px 0 2px;
   font-family: var(--sans);
   font-size: 11px;
   font-weight: 700;
@@ -1030,40 +985,96 @@ button:focus-visible {
   color: var(--muted);
 }
 
-.wire-source,
-.wire-docker {
+.wire-status-block {
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.wire-status-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding: 8px 0;
-  border-top: 1px solid var(--rule);
+  margin-bottom: 4px;
+}
+
+.wire-status-name {
   font-family: var(--sans);
   font-size: 12px;
-}
-
-.wire-source-label {
   font-weight: 700;
   letter-spacing: 0.04em;
+  color: var(--ink);
 }
 
-.wire-source-time {
-  font-weight: 400;
+.wire-status-time {
+  font-family: var(--sans);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
   color: var(--muted);
 }
 
-.wire-source-detail {
-  flex: 0 0 auto;
-  text-align: right;
+.wire-update-list {
+  max-width: 560px;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
-.wire-source--error .wire-source-detail,
-.wire-source--update .wire-source-detail {
+.wire-update-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 24px;
+  align-items: baseline;
+}
+
+.wire-update-ver {
+  font-family: var(--mono);
+  font-size: 11px;
   color: var(--warn);
+  text-align: right;
+  white-space: nowrap;
 }
 
-.wire-source--current .wire-source-detail {
+.wire-update-arrow {
+  color: var(--muted);
+}
+
+.wire-status-failure {
+  margin: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--error);
+}
+
+.wire-clear-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 24px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wire-clear-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.wire-clear-mark {
   color: var(--ok);
+  font-weight: 600;
 }
 
 .wire-docker-label {
@@ -1072,11 +1083,9 @@ button:focus-visible {
 }
 
 .wire-docker-image {
-  flex: 0 0 auto;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--muted);
-  text-align: right;
 }
 
 /* Entertainment */
@@ -2239,6 +2248,10 @@ button:focus-visible {
   .edition-sections {
     column-count: 3;
   }
+
+  .wire-clear-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
@@ -2307,8 +2320,20 @@ button:focus-visible {
     gap: 4px;
   }
 
-  .wire-source,
-  .wire-docker,
+  .wire-status-head {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .wire-update-list,
+  .wire-status-failure {
+    padding-left: 12px;
+  }
+
+  .wire-clear-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .library-scan-head,
   .blotter-section-head,
   .asn-panel-head,
@@ -2321,26 +2346,6 @@ button:focus-visible {
     gap: 4px;
   }
 
-  .wire-source-detail,
-  .wire-docker-image {
-    text-align: left;
-  }
-
-  .wire-sections {
-    grid-template-columns: 1fr;
-    gap: 0;
-  }
-
-  .wire-section {
-    padding-left: 0;
-    border-left: none;
-    border-top: 1px solid var(--rule);
-  }
-
-  .wire-section:first-child {
-    padding-top: 0;
-    border-top: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

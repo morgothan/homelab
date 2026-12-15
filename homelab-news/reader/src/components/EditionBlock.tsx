@@ -1,8 +1,7 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import type { Edition } from "../api";
 import { editionDate } from "../dates";
-import { sectionKicker } from "../kickers";
-import ArticleCard from "./ArticleCard";
+import StoryLayout from "./StoryLayout";
 
 /** One dated edition: date rule, lead story, section columns, stale badge. */
 export default function EditionBlock(props: { edition: Edition; linkArticles?: boolean }) {
@@ -28,43 +27,13 @@ export default function EditionBlock(props: { edition: Edition; linkArticles?: b
         </p>
       </Show>
 
-      <Show when={props.edition.lead}>
-        {(lead) => (
-          <section class="edition-lead" aria-label="Lead story">
-            <ArticleCard article={lead()} date={props.edition.date} variant="lead" heading="h3"
-              kicker="Lead Story" linkArticles={props.linkArticles} />
-          </section>
-        )}
-      </Show>
-
-      <Show when={props.edition.sections.length > 0}>
-        <div class="edition-sections">
-          <For each={props.edition.sections}>
-            {(section, index) => (
-              <section
-                class="edition-section"
-                aria-labelledby={`section-${props.edition.date}-${index()}`}
-              >
-                <h3 class="edition-section-name" id={`section-${props.edition.date}-${index()}`}>
-                  {section.name}
-                </h3>
-                <For each={section.articles}>
-                  {(article, articleIndex) => (
-                    <ArticleCard
-                      article={article}
-                      date={props.edition.date}
-                      variant="column"
-                      heading="h4"
-                      kicker={sectionKicker(section.name, articleIndex())}
-                      linkArticles={props.linkArticles}
-                    />
-                  )}
-                </For>
-              </section>
-            )}
-          </For>
-        </div>
-      </Show>
+      <StoryLayout
+        date={props.edition.date}
+        lead={props.edition.lead}
+        sections={props.edition.sections}
+        linkArticles={props.linkArticles}
+        idPrefix={`section-${props.edition.date}`}
+      />
     </article>
   );
 }
