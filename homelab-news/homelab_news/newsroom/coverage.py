@@ -8,7 +8,11 @@ _ESCALATION_RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("log collection incomplete", re.compile(r"(?i)\bloki collection incomplete\b|\bcould not reach loki\b")),
     ("backup failure", re.compile(r"(?i)\b(?:backup|snapshot)\b.{0,80}\b(?:fail(?:ed|ure)?|error)\b|\b(?:fail(?:ed|ure)?|error)\b.{0,80}\b(?:backup|snapshot)\b")),
     ("storage I/O error", re.compile(r"(?i)\b(?:i/o|input/output) error\b|\bno space left\b|\bread-only file system\b|\b(?:raid|pool|array)\b.{0,50}\bdegraded\b")),
-    ("process crash", re.compile(r"(?i)\b(?:segfault|kernel panic|panic:|out of memory|oom.kill|fatal error|exiting due to fatal|database corrupt(?:ion|ed)?)\b")),
+    ("process crash", re.compile(
+        r"(?i)\b(?:segfault|kernel panic|panic:|oom[-_ ]?kill(?:er)?|"
+        r"out of memory:\s*kill(?:ed)? process|killed process \d+|"
+        r"fatal error|exiting due to fatal|database corrupt(?:ion|ed)?)\b"
+    )),
     ("certificate failure", re.compile(r"(?i)\b(?:certificate|cert|tls)\b.{0,70}\b(?:expir(?:e|ed|y|ing)|invalid|fail(?:ed|ure)?)\b")),
 )
 # Order matters: issue_escalation_reason returns the first match, so daemon-scoped
@@ -30,6 +34,12 @@ _BENIGN_LOG_NOISE = re.compile(
     # have no applicable release or are already current. They are successful
     # negative update checks, not operational failures or news.
     r"|\bNo upgrades detected for this device\b.*\b(?:Device is not updatable|No releases found|current version is\b)"
+    # NVIDIA 580.x sysmem large-page fallback during a GPU container (re)start.
+    # The driver retries with the default page size and succeeds; no Xid/reset.
+    r"|NVRM: nvCheckOkFailedNoLog: Check failed: Out of memory \[NV_ERR_NO_MEMORY\].*_memdescAllocInternal"
+    r"|NVRM: GspMsgQueuesInit: Allocation failed with big page size, retrying with default page size"
+    # Docker restart-manager warning after an intentional stop (TrueNAS app.upgrade).
+    r'|ShouldRestart failed, container will not be restarted.*error="restart canceled".*hasBeenManuallyStopped=true'
 )
 
 

@@ -18,7 +18,11 @@ import config
 import lib
 import llm
 import daily
-from homelab_news.newsroom.coverage import build_operational_alerts_article, select_news_issues
+from homelab_news.newsroom.coverage import (
+    build_operational_alerts_article,
+    issue_escalation_reason,
+    select_news_issues,
+)
 from security import _fetch_loki_complete
 
 
@@ -217,6 +221,42 @@ class IssueCoverageTests(unittest.TestCase):
         ]
         self.assertEqual(select_news_issues(issues), [])
         self.assertTrue(all(not issue["selected_for_news"] for issue in issues))
+
+    def test_nvrm_fallback_is_not_escalated_as_process_crash(self):
+        nvrm = {
+            "source": "nas",
+            "level": "error",
+            "count": 6,
+            "message": (
+                "NVRM: nvCheckOkFailedNoLog: Check failed: Out of memory "
+                "[NV_ERR_NO_MEMORY] (0x00000051) returned from "
+                "_memdescAllocInternal(pMemDesc) @ mem_desc.c:1359"
+            ),
+        }
+        self.assertIsNone(issue_escalation_reason(nvrm))
+        self.assertEqual(select_news_issues([nvrm]), [])
+
+    def test_real_oom_kill_still_escalates_as_process_crash(self):
+        oom = {
+            "source": "host",
+            "level": "error",
+            "count": 1,
+            "message": "Out of memory: Killed process 12345 (python3)",
+        }
+        self.assertEqual(issue_escalation_reason(oom), "process crash")
+
+    def test_manual_stop_restart_cancel_warning_is_not_selected(self):
+        noise = {
+            "source": "nas",
+            "level": "warning",
+            "count": 4,
+            "message": (
+                'time="..." level=warning msg="ShouldRestart failed, container '
+                'will not be restarted" container=abc error="restart canceled" '
+                'hasBeenManuallyStopped=true'
+            ),
+        }
+        self.assertEqual(select_news_issues([noise]), [])
 
 
 class DailyArchiveTests(unittest.TestCase):
