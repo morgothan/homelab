@@ -56,6 +56,54 @@ class AptParsingTests(unittest.TestCase):
         self.assertEqual(update_intel.apt_source_name(flat), "bar")
         self.assertEqual(update_intel.apt_source_name(""), "")
 
+class DebianChangelogTrimTests(unittest.TestCase):
+    TMUX_CHANGELOG = """tmux (3.4-1ubuntu0.3) noble; urgency=medium
+
+  * d/p/lp2172863-dont-notify-when-unzooming-windows.patch: Avoid double-free
+    when destroying zoomed window (LP: #2172863)
+  * d/p/lp2172659-do-not-check-control-subscriptions.patch: Fix server crash
+    when control client session is destroyed. (LP: #2172659)
+
+ -- Guilherme Puida Moreira <guilherme.moreira@canonical.com>  Wed, 04 Nov 2026 15:51:52 -0300
+
+tmux (3.4-1ubuntu0.2) noble; urgency=medium
+
+  * d/p/lp2169164-uninitialized-notify.patch: Don't notify clients if not
+    fully initialized (LP: #2169164)
+
+ -- Grayson Wolf <grayson.wolf@canonical.com>  Mon, 05 Oct 2026 15:45:39 -0400
+"""
+
+    def test_trim_to_entries_newer_than_installed_version(self):
+        trimmed = update_intel.trim_debian_changelog(self.TMUX_CHANGELOG, "3.4-1ubuntu0.2")
+        self.assertIn("tmux (3.4-1ubuntu0.3)", trimmed)
+        self.assertIn("LP: #2172863", trimmed)
+        self.assertNotIn("LP: #2169164", trimmed)
+        self.assertFalse(trimmed.endswith("\n"))
+
+    def test_trim_no_matching_header_returns_unchanged(self):
+        text = "tmux (3.4-1ubuntu0.3) noble; urgency=medium\n\n  * fix\n"
+        self.assertEqual(update_intel.trim_debian_changelog(text, "9.9"), text)
+
+    def test_trim_empty_current_version_returns_unchanged(self):
+        text = "tmux (3.4-1ubuntu0.3) noble; urgency=medium\n\n  * fix\n"
+        self.assertEqual(update_intel.trim_debian_changelog(text, ""), text)
+        self.assertEqual(update_intel.trim_debian_changelog(text, "   "), text)
+
+    def test_trim_first_header_matches_returns_empty(self):
+        text = "tmux (3.4-1ubuntu0.3) noble; urgency=medium\n\n  * fix\n"
+        self.assertEqual(update_intel.trim_debian_changelog(text, "3.4-1ubuntu0.3"), "")
+
+    def test_trim_matches_epoch_version_verbatim(self):
+        text = (
+            "pkg (1:2.3-2) noble; urgency=medium\n\n  * new\n\n"
+            "pkg (1:2.3-1) noble; urgency=medium\n\n  * old\n"
+        )
+        trimmed = update_intel.trim_debian_changelog(text, "1:2.3-1")
+        self.assertIn("1:2.3-2", trimmed)
+        self.assertNotIn("1:2.3-1", trimmed)
+        self.assertEqual(update_intel.trim_debian_changelog(text, "2.3-1"), text)
+
 
 class AptCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_changelog_urls_batches_safely_quoted_packages(self):

@@ -930,7 +930,8 @@ async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
                 continue
             package = row.get("package", "")
             url = url_map.get(package, "")
-            notes = url_texts.get(url, "")
+            notes = update_intel.trim_debian_changelog(
+                url_texts.get(url, ""), row.get("current_version", ""))
             if not notes:
                 continue
             identifier = update_intel.apt_source_name(url) or package

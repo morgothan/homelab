@@ -22,6 +22,8 @@ POSTGRES_NOTES_MAX_CHARS = 4000
 APT_SSH_TIMEOUT = 60
 HTTP_TIMEOUT = 15.0
 
+_DEBIAN_CHANGELOG_HEADER_RE = re.compile(r"^(\S+) \(([^)]+)\)", re.MULTILINE)
+
 _APT_INFO_AWK = (
     r'''awk '/^Package:/{pkg=$2; source=$2; desc=""} /^Source:/{source=$2} '''
     r'''/^Description(-en)?:/ && desc=="" {line=$0; sub(/^Description(-en)?:[ ]*/, "", line); desc=line} '''
@@ -66,6 +68,22 @@ def apt_source_name(url: str) -> str:
     if not candidate:
         return ""
     return candidate.split("_", 1)[0] if "_" in candidate else candidate
+
+
+def trim_debian_changelog(text: str, current_version: str) -> str:
+    """Trim a Debian changelog to entries newer than ``current_version``.
+
+    Returns the text up to the first matching version header (exclusive),
+    stripping trailing whitespace. When the current version is empty or no
+    matching header is found, returns the text unchanged.
+    """
+    current = (current_version or "").strip()
+    if not current or not text:
+        return text
+    for match in _DEBIAN_CHANGELOG_HEADER_RE.finditer(text):
+        if match.group(2).strip() == current:
+            return text[:match.start()].rstrip()
+    return text
 
 
 def _quoted_packages(packages: list[str]) -> list[str]:

@@ -682,6 +682,46 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
         self.assertEqual(analyze.await_count, 2)
         self.assertTrue(all(len(call.args[0]) == 1 for call in analyze.await_args_list))
 
+    async def test_apt_changelog_excludes_installed_entry(self):
+        new_entry = (
+            "sudo (1.1-1) noble; urgency=medium\n\n"
+            "  * New security fix\n\n"
+            " -- Maintainer <m@example.invalid>  Tue, 01 Dec 2026 00:00:00 +0000\n"
+        )
+        old_entry = (
+            "sudo (1.0-1) noble; urgency=medium\n\n"
+            "  * Already installed fix\n\n"
+            " -- Maintainer <m@example.invalid>  Tue, 01 Nov 2026 00:00:00 +0000\n"
+        )
+        changelog = new_entry + "\n" + old_entry
+        trimmed = new_entry.rstrip()
+        url = "https://changelogs.example.invalid/pool/main/s/sudo/sudo_1.1/changelog"
+        key = update_intel.analysis_key("apt", "sudo", "", "1.1-1", trimmed)
+        sources = {"proxmox": {"label": "Proxmox VE", "status": "done", "updates": [
+            {"package": "sudo", "current_version": "1.0-1", "new_version": "1.1-1"},
+        ]}}
+        analyze = AsyncMock(return_value={key: {
+            "changelog_analysis": "Fixes a new security bug; no breaking changes.",
+            "breaking": False,
+        }})
+        with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", self.cache_path()), \
+             patch.object(update_intel, "apt_changelog_urls", AsyncMock(return_value={"sudo": url})), \
+             patch.object(update_intel, "apt_package_info", AsyncMock(return_value={})), \
+             patch.object(update_intel, "fetch_text", AsyncMock(return_value=changelog)), \
+             patch.object(updates, "PVE_SSH_HOST", "pve.example.invalid"), \
+             patch.object(updates, "llm_update_analyses", analyze):
+            await updates.enrich_update_intelligence({}, sources)
+
+        items = analyze.await_args.args[0]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], key)
+        self.assertIn("New security fix", items[0]["changelog"])
+        self.assertNotIn("Already installed fix", items[0]["changelog"])
+        self.assertEqual(
+            sources["proxmox"]["updates"][0]["changelog_analysis"],
+            "Fixes a new security bug; no breaking changes.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
