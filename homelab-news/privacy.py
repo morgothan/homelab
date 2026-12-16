@@ -2,6 +2,7 @@
 
 import os
 import re
+from typing import Optional
 
 _CREDENTIAL = re.compile(
     r'''(?i)(\b(?:password|passwd|secret|authorization|access[_-]?token|refresh[_-]?token|token|api[_-]?key)\b["']?\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&]+)'''
@@ -73,6 +74,10 @@ def redact_data(value):
     return value
 
 
-def sanitize_for_llm(text: str, max_len: int = 200) -> str:
-    """Redact credentials, filter injection phrases, then truncate untrusted prompt text."""
-    return _INJECTION_PATTERNS.sub("[FILTERED]", redact_text(text))[:max_len]
+def sanitize_for_llm(text: str, max_len: Optional[int] = 200) -> str:
+    """Redact credentials and filter injection phrases.
+
+    Truncates to ``max_len`` when set; ``None`` preserves the full text.
+    """
+    cleaned = _INJECTION_PATTERNS.sub("[FILTERED]", redact_text(text))
+    return cleaned if max_len is None else cleaned[:max_len]

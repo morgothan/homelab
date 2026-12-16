@@ -15,7 +15,7 @@ from storage import load_json, save_json
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 CHANGELOG_TEXT_MAX_CHARS = 4000
 POSTGRES_HTML_MAX_CHARS = 300000
 POSTGRES_NOTES_MAX_CHARS = 4000
@@ -214,7 +214,7 @@ def load_cache(path: Optional[str] = None) -> dict[str, dict]:
         analysis = value.get("changelog_analysis")
         breaking = value.get("breaking")
         if isinstance(analysis, str) and analysis.strip() and isinstance(breaking, bool):
-            valid[key] = {"changelog_analysis": analysis[:600], "breaking": breaking}
+            valid[key] = {"changelog_analysis": analysis, "breaking": breaking}
     return valid
 
 

@@ -103,7 +103,7 @@ def build_operational_alerts_article(issues: list[dict]) -> Optional[dict]:
     details = [f"{reason}: {summary['groups']} group(s), {summary['count']} log(s), sources {', '.join(summary['sources'][:4])}" for reason, summary in grouped.items()]
     return {
         "headline": f"{len(alerts)} Operational Alert{'s' if len(alerts) != 1 else ''} Require Review",
-        "blurb": ("Deterministic log review flagged: " + "; ".join(details) + ".")[:600],
+        "blurb": "Deterministic log review flagged: " + "; ".join(details) + ".",
         "section": "City Hall",
         "source": "deterministic-operational-alerts",
     }

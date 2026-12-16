@@ -185,15 +185,32 @@ class CacheTests(unittest.TestCase):
             update_intel.save_cache(entries, path)
             with open(path) as handle:
                 raw = json.load(handle)
-            self.assertEqual(raw["version"], 1)
+            self.assertEqual(raw["version"], update_intel.CACHE_VERSION)
             self.assertEqual(raw["entries"], entries)
             self.assertEqual(update_intel.load_cache(path), entries)
+
+    def test_cache_preserves_long_analysis_prose(self):
+        long_summary = "A" * 700
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "cache.json")
+            entries = {"key": {"changelog_analysis": long_summary, "breaking": False}}
+            update_intel.save_cache(entries, path)
+            self.assertEqual(update_intel.load_cache(path), entries)
+
+    def test_cache_ignores_entries_from_stale_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "cache.json")
+            with open(path, "w") as handle:
+                json.dump({"version": 1, "entries": {
+                    "old": {"changelog_analysis": "old clipped summary", "breaking": False},
+                }}, handle)
+            self.assertEqual(update_intel.load_cache(path), {})
 
     def test_cache_load_filters_invalid_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "cache.json")
             with open(path, "w") as handle:
-                json.dump({"version": 1, "entries": {
+                json.dump({"version": update_intel.CACHE_VERSION, "entries": {
                     "good": {"changelog_analysis": "ok", "breaking": True},
                     "bad-summary": {"changelog_analysis": "", "breaking": False},
                     "bad-flag": {"changelog_analysis": "ok", "breaking": "yes"},

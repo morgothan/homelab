@@ -162,15 +162,15 @@ class SaveBytesTests(unittest.TestCase):
 
 
 class ArticleContractTests(unittest.TestCase):
-    def test_untrusted_articles_are_bounded_and_normalized(self):
+    def test_untrusted_articles_are_normalized_without_clipping_prose(self):
         raw = [
             {"headline": "h" * 250, "blurb": "b" * 700, "section": "Unknown"},
             "not an article",
         ]
         result = articles.validate_articles(raw)
         self.assertEqual(len(result), 1)
-        self.assertEqual(len(result[0]["headline"]), 200)
-        self.assertEqual(len(result[0]["blurb"]), 600)
+        self.assertEqual(result[0]["headline"], "h" * 250)
+        self.assertEqual(result[0]["blurb"], "b" * 700)
         self.assertEqual(result[0]["section"], "City Hall")
 
     def test_fenced_model_response_is_parsed(self):

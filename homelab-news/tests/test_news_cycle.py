@@ -168,6 +168,22 @@ class IssueCoverageTests(unittest.TestCase):
         self.assertIn("backup failure", article["blurb"])
         self.assertIn("storage I/O error", article["blurb"])
 
+    def test_operational_alert_blurb_is_not_clipped(self):
+        issues = [
+            {"source": chr(97 + i) * 80, "level": "error", "count": 1, "message": msg}
+            for i, msg in enumerate([
+                "ERROR: Backup of VM 109 failed",
+                "I/O error, dev mmcblk0, sector 42",
+                "kernel panic: fatal error",
+                "certificate expired",
+                "loki collection incomplete",
+            ])
+        ]
+        article = build_operational_alerts_article(issues)
+        self.assertGreater(len(article["blurb"]), 600)
+        self.assertIn("log collection incomplete", article["blurb"])
+        self.assertTrue(article["blurb"].endswith("."))
+
     def test_high_volume_warning_beats_error_only_ranking(self):
         warning = {"source": "ap", "level": "warn", "count": 1566,
                    "message": "ntpd: send failed: Network unreachable"}
@@ -384,6 +400,49 @@ class MemoryKillPromptTests(unittest.TestCase):
         self.assertIn("KERNEL OOM KILL: node-a.example.invalid:9100", prompt)
         self.assertIn("MEMORY-KILL INTERPRETATION GUIDE", prompt)
         self.assertIn("actually killed a process", prompt)
+
+
+class ConcisePromptTests(unittest.TestCase):
+    def test_newspaper_prompt_uses_full_analysis_and_asks_for_concise_prose(self):
+        captured = {}
+
+        async def fake_generate_articles(messages, **kwargs):
+            captured["messages"] = messages
+            return []
+
+        long_analysis = "A" * 500
+        hosts = {"host.example.invalid": {"results": [{
+            "status": "update_available", "container": "mealie", "image": "mealie:latest",
+            "new_version": "v3.2", "changelog_analysis": long_analysis,
+        }]}}
+        with patch.object(lib, "generate_articles", fake_generate_articles), \
+             patch.object(lib, "hindsight_recall", AsyncMock(return_value="")), \
+             patch.object(lib, "_load_context", return_value=""):
+            asyncio.run(lib.generate_newspaper(
+                docker_issues=[], loki_issues=[], update_hosts=hosts, unhealthy_names=[],
+            ))
+        prompt = "\n".join(message["content"] for message in captured["messages"])
+        self.assertIn(long_analysis, prompt)
+        self.assertIn("concise", prompt.lower())
+
+    def test_periodic_prompt_uses_full_article_prose_and_asks_for_concise_prose(self):
+        captured = {}
+
+        async def fake_generate_articles(messages, **kwargs):
+            captured["messages"] = messages
+            return []
+
+        long_blurb = "B" * 500
+        entries = [{"period": "2026-12-15", "articles": [
+            {"headline": "H" * 250, "blurb": long_blurb},
+        ]}]
+        with patch.object(lib, "generate_articles", fake_generate_articles), \
+             patch.object(lib, "_load_context", return_value=""):
+            asyncio.run(lib.generate_periodic_summary("week", "Dec 15 2026", entries))
+        prompt = "\n".join(message["content"] for message in captured["messages"])
+        self.assertIn("H" * 250, prompt)
+        self.assertIn(long_blurb, prompt)
+        self.assertIn("concise", prompt.lower())
 
 
 class NewsCyclePersistenceTests(unittest.TestCase):

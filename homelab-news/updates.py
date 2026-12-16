@@ -1024,7 +1024,7 @@ async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
             breaking = analysis.get("breaking")
             if not isinstance(summary, str) or not summary.strip() or not isinstance(breaking, bool):
                 continue
-            entry = {"changelog_analysis": summary.strip()[:600], "breaking": breaking}
+            entry = {"changelog_analysis": summary.strip(), "breaking": breaking}
             new_cache[item["id"]] = entry
             analysed += 1
             for row in item["rows"]:

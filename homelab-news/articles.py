@@ -31,7 +31,7 @@ class Article(TypedDict):
 
 
 def validate_articles(raw: object, max_count: int = 16) -> list[Article]:
-    """Return bounded, render-safe articles from untrusted model output."""
+    """Return normalized, render-safe articles from untrusted model output."""
     if not isinstance(raw, list) or max_count <= 0:
         return []
     valid: list[Article] = []
@@ -40,8 +40,8 @@ def validate_articles(raw: object, max_count: int = 16) -> list[Article]:
             continue
         if "headline" not in candidate or "blurb" not in candidate:
             continue
-        headline = str(candidate["headline"])[:200]
-        blurb = str(candidate["blurb"])[:600]
+        headline = str(candidate["headline"])
+        blurb = str(candidate["blurb"])
         section = str(candidate.get("section", "City Hall"))[:50]
         if section not in SECTION_ORDER:
             section = "City Hall"

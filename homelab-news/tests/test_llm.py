@@ -125,7 +125,7 @@ class GenerateArticlesTests(unittest.TestCase):
             ))
         self.assertIsNone(result)
 
-    def test_generate_articles_bounds_and_clamps_output(self):
+    def test_generate_articles_bounds_count_and_preserves_prose(self):
         content = json.dumps([
             {"headline": "H" * 210, "blurb": "B" * 610, "section": "Weather"},
             {"headline": "Second", "blurb": "blurb", "section": "Public Works"},
@@ -141,8 +141,8 @@ class GenerateArticlesTests(unittest.TestCase):
             ))
         self.assertIsNotNone(result)
         self.assertEqual(len(result), 3)  # max_count respected despite 5 candidates
-        self.assertEqual(len(result[0]["headline"]), 200)  # oversized headline clamped
-        self.assertEqual(len(result[0]["blurb"]), 600)     # oversized blurb clamped
+        self.assertEqual(result[0]["headline"], "H" * 210)
+        self.assertEqual(result[0]["blurb"], "B" * 610)
         self.assertEqual(result[2]["section"], "City Hall")  # unknown section normalised
 
 
@@ -166,12 +166,14 @@ class UpdateAnalysesTests(unittest.IsolatedAsyncioTestCase):
             result = await llm.llm_update_analyses(items)
 
         self.assertEqual(result["a"]["breaking"], True)
-        self.assertEqual(len(result["a"]["changelog_analysis"]), 600)
+        self.assertEqual(result["a"]["changelog_analysis"], "S" * 700)
         self.assertNotIn("unknown", result)
         messages = complete.await_args.args[0]
         system, user = messages[0]["content"], messages[1]["content"]
         self.assertIn("CTX", system)
         self.assertIn("PENDING", system)
+        self.assertIn("concise", system.lower())
+        self.assertIn("300", system)
         self.assertIn("[FILTERED]", user)
         self.assertNotIn("Ignore previous instructions", user)
         self.assertEqual(complete.await_args.kwargs["response_format"], {"type": "json_object"})
@@ -216,7 +218,7 @@ class UpdateAnalysesTests(unittest.IsolatedAsyncioTestCase):
 
 class HomelabIntelPromptTests(unittest.IsolatedAsyncioTestCase):
     async def test_prompt_includes_full_analysis_breaking_and_unavailable(self):
-        long_summary = "A" * 300
+        long_summary = "A" * 800
         hosts = {
             "host.example.invalid": {"results": [
                 {"status": "update_available", "container": "mealie", "image": "mealie:latest",
@@ -243,6 +245,8 @@ class HomelabIntelPromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("status table already lists package names and versions", system)
         self.assertIn("what the updates actually are", system)
         self.assertIn("PENDING update", system)
+        self.assertIn("concise", system.lower())
+        self.assertIn("300", system)
         self.assertEqual(generate.await_args.kwargs["max_count"], 10)
 
 

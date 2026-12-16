@@ -210,7 +210,7 @@ async def generate_newspaper(
             if cl:
                 # Sanitize before re-embedding: this text is LLM-generated from
                 # external GitHub release notes and is a second-order injection path.
-                line += f" — CHANGELOG: {_sanitize_for_llm(cl, max_len=200)}"
+                line += f" — CHANGELOG: {_sanitize_for_llm(cl, max_len=None)}"
             lines.append(line)
 
     if selected_docker:
@@ -315,10 +315,10 @@ async def generate_newspaper(
         "  never derive a ban duration from the elapsed time.\n"
         "- Only bans listed as newly blocked in the last 24h are news. ONGOING BANS are older\n"
         "  blocks still active — mention at most their count, never an IP or a new attack.\n"
-        "- Headline: punchy, specific, real-newspaper style. Name the attack type and scale.\n"
+        "- Headline: concise (about 100 characters), punchy, specific, real-newspaper style. Name the attack type and scale.\n"
         "  Good: 'Scanner Sweeps 56 .env Paths, Earns 24h Cloudflare Block'\n"
         "  Bad: 'System Experiencing Authentication Failures'\n"
-        "- Every article blurb: 2–3 sentences, AP wire style, specific counts and service names.\n"
+        "- Every article blurb: 2–3 concise sentences (about 300 characters), AP wire style, specific counts and service names; no padding or run-on lists.\n"
         "- If something is completely fine, skip it — don't pad with 'all clear' articles.\n"
         "- Assign each article a section. Use exactly one of:\n"
         "    City Hall        — container health, image updates, service restarts\n"
@@ -361,8 +361,8 @@ async def generate_periodic_summary(
     for entry in entries:
         articles = [
             {
-                "headline": _sanitize_for_llm(a.get("headline", ""), max_len=200),
-                "blurb":    _sanitize_for_llm(a.get("blurb", ""), max_len=200),
+                "headline": _sanitize_for_llm(a.get("headline", ""), max_len=None),
+                "blurb":    _sanitize_for_llm(a.get("blurb", ""), max_len=None),
             }
             for a in (entry.get("articles") or [])
         ]
@@ -400,8 +400,8 @@ async def generate_periodic_summary(
         "  common attack patterns (e.g. credential stuffing, .env scanning)\n\n"
         "Rules:\n"
         "- Write 3–6 articles. Skip anything minor that appeared only once.\n"
-        "- Headlines: name the service and the trend, not vague phrases.\n"
-        "- Blurbs: 2–3 sentences, quantify recurrence where possible.\n"
+        "- Headlines: concise (about 100 characters), name the service and the trend, not vague phrases.\n"
+        "- Blurbs: 2–3 concise sentences (about 300 characters), quantify recurrence where possible.\n"
         "- Output ONLY a valid JSON array. No markdown, no preamble.\n"
         "  Format: [{\"headline\": \"...\", \"blurb\": \"...\", \"section\": \"City Hall\"}]"
     )

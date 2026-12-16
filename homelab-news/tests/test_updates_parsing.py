@@ -513,8 +513,11 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
                 ]},
             }
 
+        long_summary = (
+            "Fixes a sudo security issue; no breaking changes; both Spark nodes affected. " * 12
+        ).strip()
         analyze = AsyncMock(return_value={key: {
-            "changelog_analysis": "Fixes a sudo security issue; no breaking changes; both Spark nodes affected.",
+            "changelog_analysis": long_summary,
             "breaking": False,
         }})
         with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", self.cache_path()), \
@@ -551,8 +554,8 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
             self.assertEqual(fetch.await_count, 1)
 
             rows = [row for src in sources.values() for row in src["updates"]]
-            self.assertEqual(rows[0]["changelog_analysis"],
-                             "Fixes a sudo security issue; no breaking changes; both Spark nodes affected.")
+            self.assertEqual(rows[0]["changelog_analysis"], long_summary)
+            self.assertGreater(len(rows[0]["changelog_analysis"]), 600)
             self.assertIs(rows[0]["breaking"], False)
             self.assertIs(rows[1]["breaking"], False)
             self.assertIs(rows[3]["breaking"], False)
@@ -560,7 +563,7 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
             self.assertNotIn("breaking", rows[2])
 
             self.assertEqual(update_intel.load_cache(), {key: {
-                "changelog_analysis": "Fixes a sudo security issue; no breaking changes; both Spark nodes affected.",
+                "changelog_analysis": long_summary,
                 "breaking": False,
             }})
 
