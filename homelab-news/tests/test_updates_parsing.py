@@ -14,6 +14,7 @@ import httpx
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import updates
+import update_intel
 
 
 class LatestRefTests(unittest.TestCase):
@@ -486,6 +487,197 @@ class CheckHostTests(_CheckBase):
             result = await updates._check_host("host", "ssh://x", asyncio.Semaphore(1))
         self.assertEqual(result["results"][0]["status"], "check_failed")
         self.assertEqual(result["results"][0]["image"], "no route")
+
+
+class EnrichUpdateIntelligenceTests(_CheckBase):
+    def cache_path(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return os.path.join(temp.name, "cache.json")
+
+    async def test_apt_shared_changelog_groups_duplicates_and_caches(self):
+        notes = "SECURITY UPDATE: fix CVE-2026-1"
+        url = "https://changelogs.example.invalid/pool/main/s/sudo/sudo_1.1/changelog"
+        key = update_intel.analysis_key("apt", "sudo", "", "1.1", notes)
+
+        def make_sources():
+            return {
+                "proxmox": {"label": "Proxmox VE", "status": "done", "updates": []},
+                "dgx_spark": {"label": "DGX Spark", "status": "done", "updates": [
+                    {"package": "sudo", "current_version": "1.0", "new_version": "1.1"},
+                    {"package": "sudo-ldap", "current_version": "1.0", "new_version": "1.1"},
+                    {"package": "nvidia-container-toolkit", "current_version": "1.0", "new_version": "1.1"},
+                ]},
+                "dgx_spark_2": {"label": "DGX Spark 2", "status": "done", "updates": [
+                    {"package": "sudo", "current_version": "1.0", "new_version": "1.1"},
+                ]},
+            }
+
+        analyze = AsyncMock(return_value={key: {
+            "changelog_analysis": "Fixes a sudo security issue; no breaking changes; both Spark nodes affected.",
+            "breaking": False,
+        }})
+        with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", self.cache_path()), \
+             patch.object(update_intel, "apt_changelog_urls",
+                          AsyncMock(return_value={"sudo": url, "sudo-ldap": url})) as urls, \
+             patch.object(update_intel, "apt_package_info", AsyncMock(return_value={
+                 "sudo": {"source": "sudo", "description": "Provide limited super user privileges"},
+                 "sudo-ldap": {"source": "sudo", "description": ""},
+             })), \
+             patch.object(update_intel, "fetch_text", AsyncMock(return_value=notes)) as fetch, \
+             patch.object(updates, "PVE_SSH_HOST", "pve.example.invalid"), \
+             patch.object(updates, "SPARK_SSH_HOST", "spark.example.invalid"), \
+             patch.object(updates, "SPARK2_SSH_HOST", "spark2.example.invalid"), \
+             patch.object(updates, "llm_update_analyses", analyze):
+            sources = make_sources()
+            await updates.enrich_update_intelligence({}, sources)
+
+            analyze.assert_awaited_once()
+            items = analyze.await_args.args[0]
+            self.assertEqual(len(items), 1)
+            item = items[0]
+            self.assertEqual(item["id"], key)
+            self.assertEqual((item["kind"], item["name"]), ("apt", "sudo"))
+            self.assertEqual(item["applies_to"], ["DGX Spark", "DGX Spark 2"])
+            self.assertEqual(item["changelog"], notes)
+            self.assertIn("sudo 1.0 → 1.1", item["packages"])
+            self.assertIn("sudo-ldap 1.0 → 1.1", item["packages"])
+            self.assertEqual(item["description"], "Provide limited super user privileges")
+            self.assertEqual(urls.await_count, 2)
+            passed_versions = [call.args[3] for call in urls.await_args_list]
+            self.assertIn(
+                {"sudo": "1.1", "sudo-ldap": "1.1", "nvidia-container-toolkit": "1.1"},
+                passed_versions)
+            self.assertEqual(fetch.await_count, 1)
+
+            rows = [row for src in sources.values() for row in src["updates"]]
+            self.assertEqual(rows[0]["changelog_analysis"],
+                             "Fixes a sudo security issue; no breaking changes; both Spark nodes affected.")
+            self.assertIs(rows[0]["breaking"], False)
+            self.assertIs(rows[1]["breaking"], False)
+            self.assertIs(rows[3]["breaking"], False)
+            self.assertNotIn("changelog_analysis", rows[2])
+            self.assertNotIn("breaking", rows[2])
+
+            self.assertEqual(update_intel.load_cache(), {key: {
+                "changelog_analysis": "Fixes a sudo security issue; no breaking changes; both Spark nodes affected.",
+                "breaking": False,
+            }})
+
+            analyze.reset_mock()
+            second = make_sources()
+            await updates.enrich_update_intelligence({}, second)
+            analyze.assert_not_awaited()
+            second_rows = [row for src in second.values() for row in src["updates"]]
+            self.assertIs(second_rows[0]["breaking"], False)
+            self.assertEqual(second_rows[0]["changelog_analysis"], rows[0]["changelog_analysis"])
+
+    async def test_docker_github_postgres_fallback_and_manual_rows(self):
+        web_key = update_intel.analysis_key("docker", "app/app:latest", "", "v3.2.0", "Bug fixes.")
+        pg_key = update_intel.analysis_key(
+            "docker", "postgres:18.7-trixie", "", "19.0-trixie",
+            "Migration to Version 19 requires pg_upgrade.")
+        plugin_key = update_intel.analysis_key(
+            "app", "fail2ban", "v0.11.0", "v0.11.1", "Status handler fix.")
+
+        async def fake_release(url):
+            if url.endswith("/acme/app"):
+                return ("v3.2.0", "Bug fixes.")
+            if url.endswith("/fail2ban"):
+                return ("v0.11.1", "Status handler fix.")
+            return None
+
+        hosts = {"host.example.invalid": {"results": [
+            {"status": "update_available", "container": "web",
+             "image": "app/app:latest", "_source": "https://github.com/acme/app"},
+            {"status": "update_available", "container": "db",
+             "image": "postgres:18.7-trixie", "new_version": "19.0-trixie"},
+        ]}}
+        sources = {
+            "traefik_plugins": {"label": "Traefik Plugins", "status": "done", "updates": [
+                {"app": "fail2ban", "current_version": "v0.11.0", "new_version": "v0.11.1",
+                 "_github_url": "https://github.com/tomMoulard/fail2ban"},
+            ]},
+            "inference": {"label": "TensorFold TP2", "status": "done", "updates": [
+                {"app": "Mia 1214 recipe", "current_version": "a", "new_version": "b",
+                 "changelog_analysis": "manual hint"},
+            ]},
+        }
+        analyze = AsyncMock(return_value={
+            web_key: {"changelog_analysis": "Fixes a web bug; no breaking changes.", "breaking": False},
+            pg_key: {"changelog_analysis": "Major version jump requires pg_upgrade.", "breaking": True},
+            plugin_key: {"changelog_analysis": "Fixes status handling; safe to apply.", "breaking": False},
+        })
+        with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", self.cache_path()), \
+             patch.object(updates, "fetch_github_release_notes", AsyncMock(side_effect=fake_release)), \
+             patch.object(update_intel, "image_release_notes",
+                          AsyncMock(return_value="Migration to Version 19 requires pg_upgrade.")) as fallback, \
+             patch.object(updates, "llm_update_analyses", analyze):
+            await updates.enrich_update_intelligence(hosts, sources)
+
+        analyze.assert_awaited_once()
+        items = {item["id"]: item for item in analyze.await_args.args[0]}
+        self.assertEqual(set(items), {web_key, pg_key, plugin_key})
+        self.assertEqual(items[web_key]["new_version"], "v3.2.0")
+        self.assertEqual(items[pg_key]["applies_to"], ["host.example.invalid/db"])
+        self.assertEqual(items[plugin_key]["applies_to"], ["Traefik Plugins"])
+        fallback.assert_awaited_once_with("postgres:18.7-trixie", "19.0-trixie")
+
+        web, db = hosts["host.example.invalid"]["results"]
+        self.assertEqual(web["new_version"], "v3.2.0")
+        self.assertNotIn("_source", web)
+        self.assertEqual(web["changelog_analysis"], "Fixes a web bug; no breaking changes.")
+        self.assertEqual(db["changelog_analysis"], "Major version jump requires pg_upgrade.")
+        self.assertIs(db["breaking"], True)
+        plugin = sources["traefik_plugins"]["updates"][0]
+        self.assertNotIn("_github_url", plugin)
+        self.assertEqual(plugin["changelog_analysis"], "Fixes status handling; safe to apply.")
+        manual = sources["inference"]["updates"][0]
+        self.assertEqual(manual["changelog_analysis"], "manual hint")
+        self.assertNotIn("breaking", manual)
+
+    async def test_partial_or_malformed_llm_result_leaves_rows_untouched(self):
+        notes = "SECURITY UPDATE: fix"
+        url = "https://changelogs.example.invalid/pool/main/s/sudo/sudo_1.1/changelog"
+        key = update_intel.analysis_key("apt", "sudo", "", "1.1", notes)
+        sources = {"proxmox": {"label": "Proxmox VE", "status": "done", "updates": [
+            {"package": "sudo", "current_version": "1.0", "new_version": "1.1"},
+        ]}}
+        cache_path = self.cache_path()
+        with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", cache_path), \
+             patch.object(update_intel, "apt_changelog_urls", AsyncMock(return_value={"sudo": url})), \
+             patch.object(update_intel, "apt_package_info", AsyncMock(return_value={})), \
+             patch.object(update_intel, "fetch_text", AsyncMock(return_value=notes)), \
+             patch.object(updates, "PVE_SSH_HOST", "pve.example.invalid"), \
+             patch.object(updates, "llm_update_analyses",
+                          AsyncMock(return_value={key: {"changelog_analysis": "", "breaking": "yes"}})):
+            await updates.enrich_update_intelligence({}, sources)
+
+        row = sources["proxmox"]["updates"][0]
+        self.assertNotIn("changelog_analysis", row)
+        self.assertNotIn("breaking", row)
+        self.assertEqual(update_intel.load_cache(cache_path), {})
+
+    async def test_analysis_batches_are_bounded(self):
+        hosts = {"host.example.invalid": {"results": [
+            {"status": "update_available", "container": "one", "image": "img/one:latest",
+             "_source": "https://github.com/acme/one"},
+            {"status": "update_available", "container": "two", "image": "img/two:latest",
+             "_source": "https://github.com/acme/two"},
+        ]}}
+
+        async def fake_release(url):
+            return ("1.0.0", f"notes for {url.rsplit('/', 1)[-1]}")
+
+        analyze = AsyncMock(return_value={})
+        with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", self.cache_path()), \
+             patch.object(updates, "fetch_github_release_notes", AsyncMock(side_effect=fake_release)), \
+             patch.object(updates, "ANALYSIS_BATCH_SIZE", 1), \
+             patch.object(updates, "llm_update_analyses", analyze):
+            await updates.enrich_update_intelligence(hosts, {})
+
+        self.assertEqual(analyze.await_count, 2)
+        self.assertTrue(all(len(call.args[0]) == 1 for call in analyze.await_args_list))
 
 
 if __name__ == "__main__":

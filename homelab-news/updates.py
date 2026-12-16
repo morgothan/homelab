@@ -29,8 +29,9 @@ from containers import (
     _semver_tag_pattern,
     get_containers_local, get_containers_tcp, get_containers_ssh, get_containers_pct,
 )
-from llm import llm_changelog_analysis, generate_homelab_intel
+from llm import llm_update_analyses, generate_homelab_intel
 from lib import fetch_github_release_notes
+import update_intel
 
 configure_logging("updates")
 log = logging.getLogger("updates")
@@ -38,6 +39,7 @@ log = logging.getLogger("updates")
 _digest_cache: dict = {}
 _source_cache: dict = {}
 _version_cache: dict = {}
+ANALYSIS_BATCH_SIZE = 8
 
 # Detects semver-pinned image tags so we can check :latest for update availability.
 # Matches: v3.7.1, 3.7.1, 4.39.20, 2026.5.2, 8.8.0-alpine, etc.
@@ -799,6 +801,241 @@ async def run_homelab_checks() -> dict:
     return sources
 
 
+def _apt_hosts() -> dict[str, str]:
+    return {
+        "proxmox": PVE_SSH_HOST,
+        "dgx_spark": SPARK_SSH_HOST,
+        "dgx_spark_2": SPARK2_SSH_HOST,
+    }
+
+
+async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
+    """Attach changelog analyses and breaking flags to pending update rows.
+
+    Collects changelog/release-note evidence per unique update (apt changelogs on
+    Proxmox/Spark hosts, GitHub releases for apps/plugins, official-image fallback
+    notes for images without OCI labels), groups rows sharing evidence, reuses the
+    persistent analysis cache, and batches uncached LLM analyses.
+    """
+    groups: dict[str, dict] = {}
+
+    def group_for(key: str, *, kind: str, name: str, current_version: str,
+                  new_version: str, notes: str) -> dict:
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "kind": kind,
+                "name": name,
+                "current_version": current_version,
+                "new_version": new_version,
+                "notes": notes,
+                "applies_to": [],
+                "descriptions": [],
+                "packages": [],
+                "rows": [],
+            }
+            groups[key] = group
+        return group
+
+    for label, host in hosts.items():
+        for row in host.get("results", []):
+            if row.get("status") != "update_available":
+                continue
+            source = row.pop("_source", None)
+            if row.get("changelog_analysis"):
+                continue
+            notes = ""
+            if source:
+                release = await fetch_github_release_notes(source)
+                if release:
+                    tag, release_notes = release
+                    # A monorepo's releases/latest can be an unrelated component — e.g.
+                    # instantlinux/docker-tools ships nut-upsd but its latest release is a
+                    # Helm chart tag ("chart-wordpress-0.1.2"). Only trust the tag as a
+                    # version when it looks like one; otherwise keep whatever the registry
+                    # check gave us and skip the changelog (the notes are for the wrong thing).
+                    if _SEMVER_TAG_RE.match(tag or ""):
+                        if not row.get("new_version"):
+                            row["new_version"] = tag
+                        notes = release_notes
+            if not notes:
+                notes = await update_intel.image_release_notes(
+                    row.get("image", ""), row.get("new_version", ""))
+            if not notes:
+                continue
+            image = row.get("image", "")
+            key = update_intel.analysis_key("docker", image, "", row.get("new_version", ""), notes)
+            group = group_for(key, kind="docker", name=image, current_version="",
+                              new_version=row.get("new_version", ""), notes=notes)
+            applies = f"{label}/{row.get('container', '')}"
+            if applies not in group["applies_to"]:
+                group["applies_to"].append(applies)
+            group["rows"].append(row)
+
+    apt_hosts = _apt_hosts()
+    apt_url_maps: dict[str, dict[str, str]] = {}
+    apt_desc_maps: dict[str, dict[str, str]] = {}
+    all_urls: set[str] = set()
+    for key, host in apt_hosts.items():
+        source = sources.get(key)
+        if not isinstance(source, dict) or not host:
+            continue
+        updates = source.get("updates", [])
+        if not isinstance(updates, list):
+            continue
+        packages = [
+            row.get("package", "")
+            for row in updates
+            if isinstance(row, dict) and row.get("package") and not row.get("changelog_analysis")
+        ]
+        if not packages:
+            continue
+        package_info = await update_intel.apt_package_info(host, packages)
+        versions = {
+            row.get("package", ""): row.get("new_version", "")
+            for row in updates
+            if isinstance(row, dict) and row.get("package")
+        }
+        url_map = await update_intel.apt_changelog_urls(host, packages, package_info, versions)
+        apt_url_maps[key] = url_map
+        apt_desc_maps[key] = {
+            package: (metadata.get("description") or "")
+            for package, metadata in package_info.items()
+            if isinstance(metadata, dict)
+        }
+        all_urls.update(url_map.values())
+
+    url_list = sorted(all_urls)
+    fetched = await asyncio.gather(
+        *(update_intel.fetch_text(url) for url in url_list), return_exceptions=True)
+    url_texts: dict[str, str] = {}
+    for url, text in zip(url_list, fetched):
+        if isinstance(text, str) and text:
+            url_texts[url] = text
+        elif isinstance(text, BaseException):
+            log.debug("Changelog fetch error for %s: %s", url, text)
+
+    for key, host in apt_hosts.items():
+        source = sources.get(key)
+        if not isinstance(source, dict) or not host:
+            continue
+        updates = source.get("updates", [])
+        if not isinstance(updates, list):
+            continue
+        url_map = apt_url_maps.get(key, {})
+        desc_map = apt_desc_maps.get(key, {})
+        label = str(source.get("label") or key)
+        for row in updates:
+            if not isinstance(row, dict) or row.get("changelog_analysis"):
+                continue
+            package = row.get("package", "")
+            url = url_map.get(package, "")
+            notes = url_texts.get(url, "")
+            if not notes:
+                continue
+            identifier = update_intel.apt_source_name(url) or package
+            new_version = row.get("new_version", "")
+            group_key = update_intel.analysis_key("apt", identifier, "", new_version, notes)
+            group = group_for(group_key, kind="apt", name=identifier,
+                              current_version=row.get("current_version", ""),
+                              new_version=new_version, notes=notes)
+            if label not in group["applies_to"]:
+                group["applies_to"].append(label)
+            package_line = f"{package} {row.get('current_version', '')} → {new_version}"
+            if package_line not in group["packages"]:
+                group["packages"].append(package_line)
+            description = desc_map.get(package, "")
+            if description and description not in group["descriptions"]:
+                group["descriptions"].append(description)
+            group["rows"].append(row)
+
+    for key, source in sources.items():
+        if key in apt_hosts or not isinstance(source, dict):
+            continue
+        updates = source.get("updates", [])
+        if not isinstance(updates, list):
+            continue
+        label = str(source.get("label") or key)
+        for row in updates:
+            if not isinstance(row, dict):
+                continue
+            github_url = row.pop("_github_url", None)
+            if row.get("changelog_analysis"):
+                continue
+            name = row.get("app") or row.get("package", "")
+            github_url = github_url or _known_github_url(name)
+            notes = ""
+            if github_url:
+                release = await fetch_github_release_notes(github_url)
+                if release:
+                    _, release_notes = release
+                    notes = release_notes
+            if not notes:
+                continue
+            current_version = row.get("current_version", "")
+            new_version = row.get("new_version", "")
+            group_key = update_intel.analysis_key("app", name, current_version, new_version, notes)
+            group = group_for(group_key, kind="app", name=name,
+                              current_version=current_version, new_version=new_version, notes=notes)
+            if label not in group["applies_to"]:
+                group["applies_to"].append(label)
+            group["rows"].append(row)
+
+    cache = update_intel.load_cache()
+    new_cache: dict[str, dict] = {}
+    pending: list[dict] = []
+    for key, group in groups.items():
+        cached = cache.get(key)
+        if cached is not None:
+            new_cache[key] = cached
+            for row in group["rows"]:
+                row["changelog_analysis"] = cached["changelog_analysis"]
+                row["breaking"] = cached["breaking"]
+            continue
+        pending.append({
+            "id": key,
+            "kind": group["kind"],
+            "name": group["name"],
+            "current_version": group["current_version"],
+            "new_version": group["new_version"],
+            "applies_to": list(group["applies_to"]),
+            "description": " | ".join(group["descriptions"])[:300],
+            "packages": list(group["packages"]),
+            "changelog": group["notes"],
+            "rows": group["rows"],
+        })
+
+    cached_groups = len(groups) - len(pending)
+    analysed = 0
+    llm_fields = ("id", "kind", "name", "current_version", "new_version",
+                  "applies_to", "description", "packages", "changelog")
+    for start in range(0, len(pending), ANALYSIS_BATCH_SIZE):
+        chunk = pending[start:start + ANALYSIS_BATCH_SIZE]
+        results = await llm_update_analyses([
+            {field: item[field] for field in llm_fields} for item in chunk
+        ])
+        if not isinstance(results, dict):
+            results = {}
+        for item in chunk:
+            analysis = results.get(item["id"])
+            if not isinstance(analysis, dict):
+                continue
+            summary = analysis.get("changelog_analysis")
+            breaking = analysis.get("breaking")
+            if not isinstance(summary, str) or not summary.strip() or not isinstance(breaking, bool):
+                continue
+            entry = {"changelog_analysis": summary.strip()[:600], "breaking": breaking}
+            new_cache[item["id"]] = entry
+            analysed += 1
+            for row in item["rows"]:
+                row["changelog_analysis"] = entry["changelog_analysis"]
+                row["breaking"] = entry["breaking"]
+
+    update_intel.save_cache(new_cache)
+    log.info("Update intelligence: %d group(s), %d cached, %d analysed, %d failed",
+             len(groups), cached_groups, analysed, len(pending) - analysed)
+
+
 async def run() -> None:
     global _digest_cache, _source_cache, _version_cache
     _digest_cache = {}
@@ -851,49 +1088,7 @@ async def run() -> None:
             log.error("Event ledger append failed; %d container image transition(s) not recorded: %s",
                       len(transition_events), error)
 
-    # Changelog LLM for Docker image updates (sequential to avoid Ollama pile-up)
-    for label, host in hosts.items():
-        for r in host.get("results", []):
-            if r["status"] != "update_available":
-                continue
-            source = r.pop("_source", None)
-            if not source:
-                continue
-            release = await fetch_github_release_notes(source)
-            if not release:
-                continue
-            tag, notes = release
-            # A monorepo's releases/latest can be an unrelated component — e.g.
-            # instantlinux/docker-tools ships nut-upsd but its latest release is a
-            # Helm chart tag ("chart-wordpress-0.1.2"). Only trust the tag as a
-            # version when it looks like one; otherwise keep whatever the registry
-            # check gave us and skip the changelog (the notes are for the wrong thing).
-            if not _SEMVER_TAG_RE.match(tag or ""):
-                continue
-            if not r.get("new_version"):
-                r["new_version"] = tag
-            raw = await llm_changelog_analysis(r["container"], r["image"], r["new_version"], notes)
-            r["changelog_analysis"] = raw.strip() if raw and raw.strip() else f"Updated to {r['new_version']}."
-            log.info("Changelog %s/%s: %s", label, r["container"], r["changelog_analysis"][:80])
-
-    # Changelog LLM for non-Docker updates (where GitHub URL is known)
-    for key, src in sources.items():
-        for u in src.get("updates", []):
-            if u.get("changelog_analysis"):
-                continue
-            name = u.get("app") or u.get("package", "")
-            github_url = u.pop("_github_url", None) or _known_github_url(name)
-            if not github_url:
-                continue
-            release = await fetch_github_release_notes(github_url)
-            if not release:
-                continue
-            tag, notes = release
-            raw = await llm_changelog_analysis(name, name, u.get("new_version", tag), notes)
-            if raw:
-                u["changelog_analysis"] = raw.strip()
-            log.info("Changelog %s/%s: %s", key, name,
-                     (u.get("changelog_analysis") or "")[:80])
+    await enrich_update_intelligence(hosts, sources)
 
     # Deterministic, code-generated outage list — not LLM-dependent, so a down
     # service is never at the mercy of the article writer's discretion.
