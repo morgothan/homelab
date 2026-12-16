@@ -784,6 +784,100 @@ class MediaEventTests(unittest.TestCase):
         self.assertEqual(events[0]["subject"], "Backrooms (2026)")
         self.assertEqual(events[0]["received_at"], initial)
 
+    def _arr_history_events(self, records, since, kind="episode"):
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"records": records}
+
+        class Client:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def get(self, *args, **kwargs):
+                return Response()
+
+        with patch.object(media.httpx, "AsyncClient", Client):
+            return asyncio.run(media._fetch_arr_history(
+                "http://arr.example.test", "key", since, kind,
+            ))
+
+    def test_arr_history_excludes_upgrade_when_delete_and_import_dates_differ(self):
+        now = datetime(2026, 12, 16, 16, 5, 4, tzinfo=timezone.utc)
+        records = [
+            {"eventType": "downloadFolderImported", "date": now.isoformat(),
+             "episodeId": 6541, "series": {"title": "Star Trek: Deep Space Nine"},
+             "episode": {"seasonNumber": 4, "episodeNumber": 2,
+                         "title": "The Way of the Warrior (2)"}},
+            {"eventType": "episodeFileDeleted",
+             "date": (now - timedelta(seconds=1)).isoformat(),
+             "episodeId": 6541, "data": {"reason": "Upgrade"}},
+            {"eventType": "downloadFolderImported", "date": now.isoformat(),
+             "episodeId": 6540, "series": {"title": "Star Trek: Deep Space Nine"},
+             "episode": {"seasonNumber": 4, "episodeNumber": 1,
+                         "title": "The Way of the Warrior (1)"}},
+            {"eventType": "episodeFileDeleted",
+             "date": (now - timedelta(seconds=1)).isoformat(),
+             "episodeId": 6540, "data": {"reason": "Upgrade"}},
+        ]
+        events = self._arr_history_events(records, since=now - timedelta(hours=1))
+        self.assertEqual(events, [])
+
+    def test_arr_history_excludes_manual_redownload_replacement(self):
+        now = datetime(2026, 12, 15, 1, 48, tzinfo=timezone.utc)
+        records = [
+            {"eventType": "downloadFolderImported", "date": now.isoformat(),
+             "movieId": 1122, "movie": {"title": "Home Alone 2", "year": 1992}},
+            {"eventType": "movieFileDeleted",
+             "date": (now - timedelta(seconds=6)).isoformat(),
+             "movieId": 1122, "data": {"reason": "Manual"}},
+        ]
+        events = self._arr_history_events(
+            records, since=now - timedelta(hours=1), kind="movie")
+        self.assertEqual(events, [])
+
+    def test_arr_history_keeps_initial_import_before_same_window_upgrade(self):
+        now = datetime(2026, 12, 15, 10, 24, 2, tzinfo=timezone.utc)
+        initial = now - timedelta(minutes=16)
+        records = [
+            {"eventType": "downloadFolderImported", "date": now.isoformat(),
+             "episodeId": 27939, "series": {"title": "The Fall and Rise of Reggie Dinkins"},
+             "episode": {"seasonNumber": 2, "episodeNumber": 6,
+                         "title": "Reggie Finally Kills Dracula"}},
+            {"eventType": "episodeFileDeleted",
+             "date": (now - timedelta(seconds=1)).isoformat(),
+             "episodeId": 27939, "data": {"reason": "Upgrade"}},
+            {"eventType": "downloadFolderImported", "date": initial.isoformat(),
+             "episodeId": 27939, "series": {"title": "The Fall and Rise of Reggie Dinkins"},
+             "episode": {"seasonNumber": 2, "episodeNumber": 6,
+                         "title": "Reggie Finally Kills Dracula"}},
+        ]
+        events = self._arr_history_events(records, since=now - timedelta(hours=1))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["received_at"], initial.isoformat())
+
+    def test_arr_history_excludes_import_replacing_pre_window_delete(self):
+        since = datetime(2026, 12, 16, 5, 0, tzinfo=timezone.utc)
+        records = [
+            {"eventType": "downloadFolderImported",
+             "date": (since + timedelta(seconds=1)).isoformat(),
+             "episodeId": 101, "series": {"title": "Show"},
+             "episode": {"seasonNumber": 1, "episodeNumber": 1, "title": "Pilot"}},
+            {"eventType": "episodeFileDeleted",
+             "date": (since - timedelta(seconds=1)).isoformat(),
+             "episodeId": 101, "data": {"reason": "Upgrade"}},
+        ]
+        events = self._arr_history_events(records, since=since)
+        self.assertEqual(events, [])
+
     def test_webhook_persists_normalized_event(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "media_events.json")

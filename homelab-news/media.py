@@ -197,9 +197,13 @@ async def _fetch_recent_tautulli_media(since: datetime) -> list[dict]:
 async def _fetch_arr_history(
     base_url: str, api_key: str, since: datetime, kind: str,
 ) -> list[dict]:
-    """Return non-upgrade import records from one Radarr/Sonarr history."""
+    """Return import records from one Radarr/Sonarr history.
+
+    Imports that replace a prior file deletion for the same movie/episode are
+    excluded.
+    """
     since_utc = since.astimezone(timezone.utc)
-    records: list[dict] = []
+    history: list[tuple[dict, datetime]] = []
     page = 1
     async with httpx.AsyncClient(timeout=30) as client:
         while True:
@@ -233,31 +237,44 @@ async def _fetch_arr_history(
                         event_date = event_date.replace(tzinfo=timezone.utc)
                 except (KeyError, TypeError, ValueError):
                     continue
+                history.append((record, event_date))
                 if event_date < since_utc:
                     reached_window_start = True
-                    continue
-                records.append(record)
             if reached_window_start or len(batch) < 500:
                 break
             page += 1
 
     id_key = "movieId" if kind == "movie" else "episodeId"
     delete_type = "movieFileDeleted" if kind == "movie" else "episodeFileDeleted"
-    upgrades = {
-        (record.get(id_key), record.get("date"))
-        for record in records
-        if record.get("eventType") == delete_type
-        and str((record.get("data") or {}).get("reason", "")).lower() == "upgrade"
-    }
+    deletions: dict[object, list[tuple[datetime, Optional[int]]]] = defaultdict(list)
+    for record, event_date in history:
+        if record.get("eventType") == delete_type:
+            deletions[record.get(id_key)].append(
+                (event_date, _int_or_none(record.get("id")))
+            )
+
+    def _is_replacement(
+        identity: object, record_id: Optional[int], import_date: datetime,
+    ) -> bool:
+        for delete_date, delete_id in deletions.get(identity, ()):
+            if delete_date < import_date:
+                return True
+            if delete_date == import_date and (
+                record_id is None or delete_id is None or delete_id < record_id
+            ):
+                return True
+        return False
 
     # History is newest first. Replacing a value as we iterate leaves the first
     # genuine import in the window when duplicate/redownload events exist.
     additions: dict[object, dict] = {}
-    for record in records:
-        if record.get("eventType") != "downloadFolderImported":
+    for record, event_date in history:
+        if event_date < since_utc or record.get("eventType") != "downloadFolderImported":
             continue
         identity = record.get(id_key)
-        if not identity or (identity, record.get("date")) in upgrades:
+        if not identity:
+            continue
+        if _is_replacement(identity, _int_or_none(record.get("id")), event_date):
             continue
         if kind == "movie":
             movie = record.get("movie") or {}
