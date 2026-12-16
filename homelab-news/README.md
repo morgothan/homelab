@@ -385,8 +385,9 @@ run so historical kills are not replayed.
 | `CROWDSEC_LAPI_URL` | CrowdSec local API URL | `http://crowdsec:8080` |
 | `CROWDSEC_LAPI_KEY` | CrowdSec local API key | Empty |
 Recent library additions come from Radarr and Sonarr import history. Imports
-paired with an upgrade deletion are excluded, and repeated imports are
-deduplicated by movie or episode. Plex via Tautulli is used as a fallback. Seerr events can
+preceded by a file deletion for the same movie or episode (upgrades and
+redownloads) are excluded, and repeated imports are deduplicated by movie or
+episode. Plex via Tautulli is used as a fallback. Seerr events can
 also be delivered directly to the newspaper at
 `http://lab-monitor:8080/api/events/seerr`. Enable Seerr's Webhook notification
 agent for request and availability event types. Events are retained in
