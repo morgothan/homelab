@@ -197,7 +197,7 @@ async def _fetch_recent_tautulli_media(since: datetime) -> list[dict]:
 async def _fetch_arr_history(
     base_url: str, api_key: str, since: datetime, kind: str,
 ) -> list[dict]:
-    """Return import records from one Radarr/Sonarr history.
+    """Return in-window import records from one Radarr/Sonarr history.
 
     Imports that replace a prior file deletion for the same movie/episode are
     excluded.

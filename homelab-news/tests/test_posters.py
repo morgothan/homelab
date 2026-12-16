@@ -225,7 +225,7 @@ class PosterTests(unittest.TestCase):
 
     def test_unresolved_episode_lead_does_not_use_a_movie_poster(self):
         lead = _event("Show S01E02 — Part Two", "episode", "Show")
-        movie = _event("Movie (2026)")
+        movie = _event("Movie (2026)", lookup="Show")
         card = self._attach(lead, movie)
         self.assertNotIn("image", card)
         self.assertEqual(self.requests, [])
