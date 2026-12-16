@@ -837,6 +837,12 @@ async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
             groups[key] = group
         return group
 
+    def docker_current_tag(image_ref: str) -> str:
+        if ":" not in image_ref:
+            return "latest"
+        tag = image_ref.rsplit(":", 1)[1]
+        return tag if tag and "/" not in tag else "latest"
+
     for label, host in hosts.items():
         for row in host.get("results", []):
             if row.get("status") != "update_available":
@@ -844,6 +850,9 @@ async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
             source = row.pop("_source", None)
             if row.get("changelog_analysis"):
                 continue
+            image = row.get("image", "")
+            kind = "docker" if row.get("new_version") else "docker_rebuild"
+            current_version = docker_current_tag(image)
             notes = ""
             if source:
                 release = await fetch_github_release_notes(source)
@@ -863,10 +872,11 @@ async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
                     row.get("image", ""), row.get("new_version", ""))
             if not notes:
                 continue
-            image = row.get("image", "")
-            key = update_intel.analysis_key("docker", image, "", row.get("new_version", ""), notes)
-            group = group_for(key, kind="docker", name=image, current_version="",
-                              new_version=row.get("new_version", ""), notes=notes)
+            new_version = row.get("new_version", "")
+            key = update_intel.analysis_key(
+                kind, image, current_version, new_version, notes)
+            group = group_for(key, kind=kind, name=image, current_version=current_version,
+                              new_version=new_version, notes=notes)
             applies = f"{label}/{row.get('container', '')}"
             if applies not in group["applies_to"]:
                 group["applies_to"].append(applies)

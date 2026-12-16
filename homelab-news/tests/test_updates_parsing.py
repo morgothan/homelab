@@ -576,9 +576,10 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
             self.assertEqual(second_rows[0]["changelog_analysis"], rows[0]["changelog_analysis"])
 
     async def test_docker_github_postgres_fallback_and_manual_rows(self):
-        web_key = update_intel.analysis_key("docker", "app/app:latest", "", "v3.2.0", "Bug fixes.")
+        web_key = update_intel.analysis_key(
+            "docker_rebuild", "app/app:latest", "latest", "v3.2.0", "Bug fixes.")
         pg_key = update_intel.analysis_key(
-            "docker", "postgres:18.7-trixie", "", "19.0-trixie",
+            "docker", "postgres:18.7-trixie", "18.7-trixie", "19.0-trixie",
             "Migration to Version 19 requires pg_upgrade.")
         plugin_key = update_intel.analysis_key(
             "app", "fail2ban", "v0.11.0", "v0.11.1", "Status handler fix.")
@@ -622,6 +623,10 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
         items = {item["id"]: item for item in analyze.await_args.args[0]}
         self.assertEqual(set(items), {web_key, pg_key, plugin_key})
         self.assertEqual(items[web_key]["new_version"], "v3.2.0")
+        self.assertEqual((items[web_key]["kind"], items[web_key]["current_version"]),
+                         ("docker_rebuild", "latest"))
+        self.assertEqual((items[pg_key]["kind"], items[pg_key]["current_version"]),
+                         ("docker", "18.7-trixie"))
         self.assertEqual(items[pg_key]["applies_to"], ["host.example.invalid/db"])
         self.assertEqual(items[plugin_key]["applies_to"], ["Traefik Plugins"])
         fallback.assert_awaited_once_with("postgres:18.7-trixie", "19.0-trixie")
@@ -721,6 +726,36 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
             sources["proxmox"]["updates"][0]["changelog_analysis"],
             "Fixes a new security bug; no breaking changes.",
         )
+
+    async def test_docker_kind_and_current_tag_derivation(self):
+        hosts = {"host.example.invalid": {"results": [
+            {"status": "update_available", "container": "pinned",
+             "image": "repo/app:1.2.3", "new_version": "1.3.0"},
+            {"status": "update_available", "container": "rolling",
+             "image": "repo/app:latest"},
+            {"status": "update_available", "container": "untagged",
+             "image": "repo/app"},
+            {"status": "update_available", "container": "port-tagged",
+             "image": "host:5000/x/y:1.2"},
+            {"status": "update_available", "container": "port-untagged",
+             "image": "host:5000/x/y"},
+        ]}}
+        analyze = AsyncMock(return_value={})
+        with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", self.cache_path()), \
+             patch.object(update_intel, "image_release_notes",
+                          AsyncMock(return_value="Release notes")) as fallback, \
+             patch.object(updates, "llm_update_analyses", analyze):
+            await updates.enrich_update_intelligence(hosts, {})
+
+        items = {item["name"]: item for item in analyze.await_args.args[0]}
+        self.assertEqual((items["repo/app:1.2.3"]["kind"],
+                          items["repo/app:1.2.3"]["current_version"]), ("docker", "1.2.3"))
+        self.assertEqual((items["repo/app:latest"]["kind"],
+                          items["repo/app:latest"]["current_version"]), ("docker_rebuild", "latest"))
+        self.assertEqual(items["repo/app"]["current_version"], "latest")
+        self.assertEqual(items["host:5000/x/y:1.2"]["current_version"], "1.2")
+        self.assertEqual(items["host:5000/x/y"]["current_version"], "latest")
+        self.assertEqual(fallback.await_count, 5)
 
 
 if __name__ == "__main__":
