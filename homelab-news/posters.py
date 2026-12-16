@@ -2,9 +2,11 @@
 
 Posters are fetched from Tautulli's ``pms_image_proxy`` and cached under
 ``IMAGE_DIR/posters`` keyed by Plex rating key, so later cycles reuse a
-downloaded image without contacting Tautulli.  The producer never raises: an
-unresolved lead addition or an unreachable server leaves the card text-only
-instead of showing an older title's poster.
+downloaded image without contacting Tautulli.  An unresolved episode lead may
+use its series' poster from a resolved sibling addition in the same series;
+a different series' or movie's poster is never reused.  The producer never
+raises: an unresolved lead addition or an unreachable server leaves the card
+text-only instead of showing an older title's poster.
 """
 
 import hashlib
@@ -52,18 +54,49 @@ def _poster_target(event: dict, cache: dict) -> str:
     return str(cached.get("rating_key") or "").strip()
 
 
+def _is_addition(event: dict) -> bool:
+    """Return True when EVENT reports media becoming available or imported."""
+    event_type = " ".join((
+        str(event.get("notification_type", "")),
+        str(event.get("event", "")),
+    )).lower()
+    return "available" in event_type or "imported" in event_type
+
+
 def _lead_event(media_events: list[dict]) -> dict | None:
     """Return the addition that heads the library card, or None."""
     for event in media_events:
-        event_type = " ".join((
-            str(event.get("notification_type", "")),
-            str(event.get("event", "")),
-        )).lower()
-        if "available" not in event_type and "imported" not in event_type:
+        if not _is_addition(event):
             continue
         if str(event.get("subject") or "").strip():
             return event
     return None
+
+
+def _series_poster_target(event: dict, media_events: list[dict],
+                          cache: dict) -> str:
+    """Return a same-series sibling's poster key for an unresolved episode lead.
+
+    Only resolved addition siblings of the same series (matching casefolded
+    ``lookup_title``) qualify; a different series' or movie's poster is never
+    reused.  Return "" when none match.
+    """
+    if _media_type(event, None) != "episode":
+        return ""
+    title = str(event.get("lookup_title") or "").strip().casefold()
+    if not title:
+        return ""
+    for other in media_events:
+        if other is event or not _is_addition(other):
+            continue
+        if _media_type(other, None) != "episode":
+            continue
+        if str(other.get("lookup_title") or "").strip().casefold() != title:
+            continue
+        rating_key = _poster_target(other, cache)
+        if rating_key:
+            return rating_key
+    return ""
 
 
 def _poster_alt(event: dict) -> str:
@@ -90,7 +123,9 @@ async def _fetch_poster(client: httpx.AsyncClient, rating_key: str) -> bytes | N
 async def attach_poster(articles: list[dict], media_events: list[dict]) -> None:
     """Attach one cached-or-fetched Plex poster to the library card.
 
-    Never raises: failures are logged and leave the card unchanged.
+    An unresolved episode lead may fall back to the same series' poster from a
+    resolved sibling addition; a different series' or movie's poster is never
+    reused.  Never raises: failures are logged and leave the card unchanged.
     """
     try:
         await _attach_poster(articles, media_events)
@@ -111,6 +146,8 @@ async def _attach_poster(articles: list[dict], media_events: list[dict]) -> None
     if not isinstance(cache, dict):
         cache = {}
     rating_key = _poster_target(event, cache)
+    if not rating_key:
+        rating_key = _series_poster_target(event, media_events, cache)
     if not rating_key:
         # No poster for the lead addition: an older title's poster would
         # misrepresent the card, so leave it text-only.

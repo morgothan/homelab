@@ -208,6 +208,38 @@ class PosterTests(unittest.TestCase):
                 self.assertLogs(posters.log, level="WARNING"):
             self.assertNotIn("image", self._attach(_event("Movie (2026)")))
 
+    def test_unresolved_episode_lead_uses_same_series_sibling_poster(self):
+        lead = _event("Show S01E02 — Part Two", "episode", "Show")
+        sibling = _event("Show S01E01 — Pilot", "episode", "Show")
+        card = self._attach(lead, sibling)
+        self.assertRegex(card["image"], r"^/images/posters/[0-9a-f]{20}\.jpg$")
+        self.assertEqual(card["image_alt"], "Poster: Show")
+        self.assertEqual(self.requests[0][1]["rating_key"], "18528")
+
+    def test_unresolved_episode_lead_does_not_use_a_different_series_poster(self):
+        lead = _event("Other S01E02 — Part Two", "episode", "Other")
+        sibling = _event("Show S01E01 — Pilot", "episode", "Show")
+        card = self._attach(lead, sibling)
+        self.assertNotIn("image", card)
+        self.assertEqual(self.requests, [])
+
+    def test_unresolved_episode_lead_does_not_use_a_movie_poster(self):
+        lead = _event("Show S01E02 — Part Two", "episode", "Show")
+        movie = _event("Movie (2026)")
+        card = self._attach(lead, movie)
+        self.assertNotIn("image", card)
+        self.assertEqual(self.requests, [])
+
+    def test_unresolved_episode_lead_ignores_non_addition_sibling(self):
+        lead = _event("Show S01E02 — Part Two", "episode", "Show")
+        sibling = {"notification_type": "MEDIA_AUTO_APPROVED",
+                   "event": "Series Request Automatically Approved",
+                   "subject": "Show S01E01 — Pilot", "lookup_title": "Show",
+                   "media": {"mediaType": "episode"}}
+        card = self._attach(lead, sibling)
+        self.assertNotIn("image", card)
+        self.assertEqual(self.requests, [])
+
 
 if __name__ == "__main__":
     unittest.main()
