@@ -12,6 +12,9 @@ projections natively, so no nixlab overlay. Engram: packed per rank into `~/.cac
 - `local.sh` — homelab settings, copied to `~/mia1214/scripts/local.sh` (the live copy has spark2's CX7 IP in `FABRIC_PEER`).
 - `dsv41-mia.service` — system unit on spark1 (User=nat, FOREGROUND=1, PREPARE=0). Extra args after `start.sh` go to
   `serve`: `--alias deepseek-v4-flash-0731 --top-k 20`.
+- `gpu-clock-lock.service` — system unit on **both** nodes: `nvidia-smi -lgc 0,2200` at boot (Mia's "matched GPU clocks"
+  requirement). Stopping it runs `-rgc`. Bench 2026-12-15 vs unlocked (~2470 MHz): decode unchanged (~55 tok/s,
+  bandwidth-bound), prefill ~5% slower, GPU power 64→43 W, nodes stay matched under sustained load.
 
 ## Homelab deviations from Mia's defaults
 | setting | ours | Mia | why |

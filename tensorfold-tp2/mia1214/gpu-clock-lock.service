@@ -1,0 +1,13 @@
+[Unit]
+Description=Cap GPU graphics clock at 2200 MHz (matched clocks for the Mia TP2 lane)
+After=nvidia-persistenced.service
+Before=dsv41-mia.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nvidia-smi -lgc 0,2200
+ExecStop=/usr/bin/nvidia-smi -rgc
+
+[Install]
+WantedBy=multi-user.target
