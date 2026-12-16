@@ -559,6 +559,9 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
             self.assertIs(rows[0]["breaking"], False)
             self.assertIs(rows[1]["breaking"], False)
             self.assertIs(rows[3]["breaking"], False)
+            self.assertNotIn("analysis_status", rows[0])
+            self.assertNotIn("analysis_status", rows[1])
+            self.assertNotIn("analysis_status", rows[3])
             self.assertNotIn("changelog_analysis", rows[2])
             self.assertNotIn("breaking", rows[2])
 
@@ -574,6 +577,7 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
             second_rows = [row for src in second.values() for row in src["updates"]]
             self.assertIs(second_rows[0]["breaking"], False)
             self.assertEqual(second_rows[0]["changelog_analysis"], rows[0]["changelog_analysis"])
+            self.assertNotIn("analysis_status", second_rows[0])
 
     async def test_docker_github_postgres_fallback_and_manual_rows(self):
         web_key = update_intel.analysis_key(
@@ -643,17 +647,23 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
         manual = sources["inference"]["updates"][0]
         self.assertEqual(manual["changelog_analysis"], "manual hint")
         self.assertNotIn("breaking", manual)
+        self.assertNotIn("analysis_status", web)
+        self.assertNotIn("analysis_status", db)
+        self.assertNotIn("analysis_status", plugin)
+        self.assertNotIn("analysis_status", manual)
 
-    async def test_partial_or_malformed_llm_result_leaves_rows_untouched(self):
+    async def test_partial_or_malformed_llm_result_marks_group_failed(self):
         notes = "SECURITY UPDATE: fix"
         url = "https://changelogs.example.invalid/pool/main/s/sudo/sudo_1.1/changelog"
         key = update_intel.analysis_key("apt", "sudo", "", "1.1", notes)
         sources = {"proxmox": {"label": "Proxmox VE", "status": "done", "updates": [
             {"package": "sudo", "current_version": "1.0", "new_version": "1.1"},
+            {"package": "sudo-ldap", "current_version": "1.0", "new_version": "1.1"},
         ]}}
         cache_path = self.cache_path()
         with patch.object(update_intel, "UPDATE_ANALYSIS_CACHE_FILE", cache_path), \
-             patch.object(update_intel, "apt_changelog_urls", AsyncMock(return_value={"sudo": url})), \
+             patch.object(update_intel, "apt_changelog_urls",
+                          AsyncMock(return_value={"sudo": url, "sudo-ldap": url})), \
              patch.object(update_intel, "apt_package_info", AsyncMock(return_value={})), \
              patch.object(update_intel, "fetch_text", AsyncMock(return_value=notes)), \
              patch.object(updates, "PVE_SSH_HOST", "pve.example.invalid"), \
@@ -661,9 +671,10 @@ class EnrichUpdateIntelligenceTests(_CheckBase):
                           AsyncMock(return_value={key: {"changelog_analysis": "", "breaking": "yes"}})):
             await updates.enrich_update_intelligence({}, sources)
 
-        row = sources["proxmox"]["updates"][0]
-        self.assertNotIn("changelog_analysis", row)
-        self.assertNotIn("breaking", row)
+        for row in sources["proxmox"]["updates"]:
+            self.assertEqual(row.get("analysis_status"), "analysis_failed")
+            self.assertNotIn("changelog_analysis", row)
+            self.assertNotIn("breaking", row)
         self.assertEqual(update_intel.load_cache(cache_path), {})
 
     async def test_analysis_batches_are_bounded(self):

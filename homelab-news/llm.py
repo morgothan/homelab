@@ -404,17 +404,21 @@ async def generate_homelab_intel(docker_hosts: dict, sources: dict) -> Optional[
     """Generate newspaper articles summarising all available homelab software updates."""
     lines: list[str] = []
 
+    def detail_for(row: dict) -> str:
+        cl = _sanitize_for_llm(row.get("changelog_analysis", ""), max_len=None)
+        if cl:
+            return f" — ANALYSIS{' [BREAKING]' if row.get('breaking') is True else ''}: {cl}"
+        if row.get("analysis_status") == "analysis_failed":
+            return " — changelog found but not analysed; do not describe its contents"
+        return " — changelog unavailable"
+
     docker_updates: list[str] = []
     for label, host in docker_hosts.items():
         for r in host.get("results", []):
             if r["status"] != "update_available":
                 continue
             ver = f" (update available: {r.get('new_version', '')})" if r.get("new_version") else ""
-            cl = _sanitize_for_llm(r.get("changelog_analysis", ""), max_len=None)
-            detail = (
-                f" — ANALYSIS{' [BREAKING]' if r.get('breaking') is True else ''}: {cl}"
-                if cl else " — changelog unavailable"
-            )
+            detail = detail_for(r)
             docker_updates.append(f"  {label}/{r['container']}: {r['image']}{ver}{detail}")
     if docker_updates:
         lines.append(f"DOCKER IMAGE UPDATES ({len(docker_updates)} available):")
@@ -439,11 +443,7 @@ async def generate_homelab_intel(docker_hosts: dict, sources: dict) -> Optional[
             pkg = _sanitize_for_llm(u.get("package") or u.get("app", "?"), max_len=60)
             cur = _sanitize_for_llm(u.get("current_version", "?"), max_len=30)
             new = _sanitize_for_llm(u.get("new_version", "?"), max_len=30)
-            cl = _sanitize_for_llm(u.get("changelog_analysis", ""), max_len=None)
-            detail = (
-                f" — ANALYSIS{' [BREAKING]' if u.get('breaking') is True else ''}: {cl}"
-                if cl else " — changelog unavailable"
-            )
+            detail = detail_for(u)
             lines.append(
                 f"{lbl.upper()} UPDATE AVAILABLE: {pkg} {cur} (update available: {new}){detail}"
             )
@@ -470,6 +470,8 @@ async def generate_homelab_intel(docker_hosts: dict, sources: dict) -> Optional[
         "  clear in the headline or first sentence.\n"
         "- If an update says 'changelog unavailable', state that the changelog is unavailable; never\n"
         "  invent release-note details.\n"
+        "- An item marked 'not analysed' must not be described as having no changelog; its changelog\n"
+        "  was found but could not be analysed, so do not invent its contents.\n"
         "- Lead with breaking changes, security patches, and kernel updates (most urgent).\n"
         "- Group related items: multiple *arr app updates = 1 article; Docker rebuilds = 1 article;\n"
         "  related packages sharing one changelog may be grouped.\n"

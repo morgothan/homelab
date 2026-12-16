@@ -253,6 +253,39 @@ class HomelabIntelPromptTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("300", system)
         self.assertEqual(generate.await_args.kwargs["max_count"], 10)
 
+    async def test_prompt_distinguishes_failed_analysis_from_missing_changelog(self):
+        hosts = {
+            "host.example.invalid": {"results": [
+                {"status": "update_available", "container": "ok", "image": "mealie:latest",
+                 "new_version": "v3.2", "changelog_analysis": "Summary.", "breaking": False},
+                {"status": "update_available", "container": "failed", "image": "mealie:latest",
+                 "analysis_status": "analysis_failed"},
+            ]},
+        }
+        sources = {
+            "proxmox": {"label": "Proxmox VE", "status": "done", "updates": [
+                {"package": "sudo", "current_version": "1.0", "new_version": "1.1",
+                 "changelog_analysis": "Fixed.", "breaking": False},
+                {"package": "curl", "current_version": "1.0", "new_version": "1.1",
+                 "analysis_status": "analysis_failed"},
+                {"package": "vim", "current_version": "1.0", "new_version": "1.1"},
+            ]},
+        }
+        complete = AsyncMock(return_value={"choices": [{"message": {"content": "[]"}}]})
+        with patch.object(llm, "_load_context", return_value="CTX"), \
+             patch.object(llm, "complete", complete):
+            await llm.generate_homelab_intel(hosts, sources)
+
+        messages = complete.await_args.args[0]
+        system, user = messages[0]["content"], messages[1]["content"]
+        failed_text = "changelog found but not analysed; do not describe its contents"
+        self.assertIn("ok: mealie:latest (update available: v3.2) — ANALYSIS: Summary.", user)
+        self.assertIn(f"failed: mealie:latest — {failed_text}", user)
+        self.assertIn("UPDATE AVAILABLE: curl 1.0 (update available: 1.1) — " + failed_text, user)
+        self.assertIn("vim 1.0 (update available: 1.1) — changelog unavailable", user)
+        self.assertIn("not analysed", system)
+        self.assertIn("no changelog", system)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1030,10 +1030,14 @@ async def enrich_update_intelligence(hosts: dict, sources: dict) -> None:
         for item in chunk:
             analysis = results.get(item["id"])
             if not isinstance(analysis, dict):
+                for row in item["rows"]:
+                    row["analysis_status"] = "analysis_failed"
                 continue
             summary = analysis.get("changelog_analysis")
             breaking = analysis.get("breaking")
             if not isinstance(summary, str) or not summary.strip() or not isinstance(breaking, bool):
+                for row in item["rows"]:
+                    row["analysis_status"] = "analysis_failed"
                 continue
             entry = {"changelog_analysis": summary.strip(), "breaking": breaking}
             new_cache[item["id"]] = entry
