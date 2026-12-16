@@ -1,6 +1,11 @@
 # DeepSeek-V4.1-Flash-1214 on Mia's 2x DGX Spark recipe (LIVE since 2026-12-15)
 
 Upstream recipe: `MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks` (checkout `~/mia1214` on spark1, main @ `67f7fe4b` at cutover).
+**v1.4.1 since 2026-12-16** (`3f1096c`, patches 0001-0087; image `…-a602cf1f5f27`): adaptive prefill pieces + SSE pacer (0077-0078),
+concurrency race and host-cache leak fixes (0079-0080), RoCE boot barrier (0083-0084). After it: smoke 5/5, 2x160K needles 2/2,
+burst 135 s (was 119: smaller prefill pieces while another stream is active), cached re-ask 2.8 s, lowest MemAvailable
+4.19 / 4.50 GiB, rank 0 worst serving point 4.25 GiB. spark-attic support is in but inactive (not installed; we already
+shrank the display reservation). Rollback: `git checkout 67f7fe4b` and restart (the old image `…-9138fe74f19f` is kept).
 It builds `ashhart/TensorFold` @ `TF_REF` plus the recipe's patches into a Docker image (`tensorfold-dsv41:dsv41-mul1-tp2-<hash>`),
 synced to spark2. Replaces the bertholomus-fork v0.7.4 kit lanes (`../v1214/`, `../v073/`), which are kept as rollback.
 
@@ -12,9 +17,10 @@ projections natively, so no nixlab overlay. Engram: packed per rank into `~/.cac
 - `local.sh` — homelab settings, copied to `~/mia1214/scripts/local.sh` (the live copy has spark2's CX7 IP in `FABRIC_PEER`).
 - `dsv41-mia.service` — system unit on spark1 (User=nat, FOREGROUND=1, PREPARE=0). Extra args after `start.sh` go to
   `serve`: `--alias deepseek-v4-flash-0731 --top-k 20`.
-- `gpu-clock-lock.service` — system unit on **both** nodes: `nvidia-smi -lgc 0,2200` at boot (Mia's "matched GPU clocks"
-  requirement). Stopping it runs `-rgc`. Bench 2026-12-15 vs unlocked (~2470 MHz): decode unchanged (~55 tok/s,
-  bandwidth-bound), prefill ~5% slower, GPU power 64→43 W, nodes stay matched under sustained load.
+- `gpu-clock-lock.service` — system unit on **both** nodes: `nvidia-smi -lgc 0,2400` at boot (Mia's "matched GPU clocks"
+  requirement; Mia uses 2200). Stopping it runs `-rgc`. Bench 2026-12-15/16 (clean runs): 2400 holds 2373/2371 MHz,
+  matches unlocked speed (32K prefill 3033 vs 3057 tok/s, decode ~54, C=4 122 tok/s) at 51 W vs 64 W; 2200 was ~4% slower
+  prefill at ~44 W. Raw data: `~/clockbench/` on spark1.
 
 ## Homelab deviations from Mia's defaults
 | setting | ours | Mia | why |
