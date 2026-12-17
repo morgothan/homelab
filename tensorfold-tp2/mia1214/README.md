@@ -1,7 +1,11 @@
 # DeepSeek-V4.1-Flash-1214 on Mia's 2x DGX Spark recipe (LIVE since 2026-12-15)
 
 Upstream recipe: `MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks` (checkout `~/mia1214` on spark1, main @ `67f7fe4b` at cutover).
-**v1.4.1 since 2026-12-16** (`3f1096c`, patches 0001-0087; image `…-a602cf1f5f27`): adaptive prefill pieces + SSE pacer (0077-0078),
+**v1.4.2 since 2026-12-17** (`e3eaf5b`, patches 0001-0093; image `…-61b951c4bf15`): content-keyed image rows in the prompt
+cache (0088), image-aware prefill pieces + opt-in `SESSION_MARKS` (0090-0092, we keep the default 0), Codex hardening (0093).
+After it: smoke 5/5, gates only `drafted_equals_serial` (expected), rank 0 worst serving point 4.37 GiB, idle ~5 GiB free/node.
+Rollback: `git checkout 3f1096c` + restart (image `…-a602cf1f5f27` kept).
+Previously **v1.4.1 since 2026-12-16** (`3f1096c`, patches 0001-0087; image `…-a602cf1f5f27`): adaptive prefill pieces + SSE pacer (0077-0078),
 concurrency race and host-cache leak fixes (0079-0080), RoCE boot barrier (0083-0084). After it: smoke 5/5, 2x160K needles 2/2,
 burst 135 s (was 119: smaller prefill pieces while another stream is active), cached re-ask 2.8 s, lowest MemAvailable
 4.19 / 4.50 GiB, rank 0 worst serving point 4.25 GiB. spark-attic support is in but inactive (not installed; we already
