@@ -158,6 +158,143 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
             out = await monitoring.check_prometheus()
         self.assertEqual(out["info"], ["Sonarr: 1 downloads in queue, 0 errors, 0 missing episodes"])
 
+    async def test_backup_repos_healthy(self):
+        now = time.time()
+        km = lambda value, repo, name: _vec(value, repo=repo, name=name, provider="rsync.net")  # noqa: E731
+        data = {
+            "kopia_repo_metrics_timestamp_seconds": [_vec(now)],
+            "kopia_repo_probe_success": [
+                km(1, "rsync-main", "rsync.net main"),
+                km(1, "gdrive", "Google Drive"),
+            ],
+            "kopia_repo_used_bytes": [
+                km(90158000000, "rsync-main", "rsync.net main"),
+                km(1686366362133, "gdrive", "Google Drive"),
+            ],
+            "kopia_repo_quota_bytes": [
+                km(1000000000000, "rsync-main", "rsync.net main"),
+                km(2203318222848, "gdrive", "Google Drive"),
+            ],
+            "kopia_repo_newest_snapshot_timestamp_seconds": [
+                km(now - 3 * 3600, "rsync-main", "rsync.net main"),
+            ],
+            "kopia_repo_active_sources": [km(17, "rsync-main", "rsync.net main")],
+            "kopia_repo_stale_sources": [km(0, "rsync-main", "rsync.net main")],
+            "kopia_repo_snapshot_errors": [km(0, "rsync-main", "rsync.net main")],
+        }
+        with self.run_check(data):
+            out = await monitoring.check_prometheus()
+        self.assertEqual(out["alerts"], [])
+        self.assertEqual(out["info"], [
+            "Offsite backup Google Drive: 1.69 TB of 2.20 TB used (77%), 517.0 GB free",
+            "Offsite backup rsync.net main: 90.2 GB of 1.00 TB used (9%), 909.8 GB free, "
+            "newest snapshot 3h ago, 17 sources",
+        ])
+
+    async def test_backup_repo_pct_thresholds(self):
+        now = time.time()
+
+        def data_for(used):
+            return {
+                "kopia_repo_metrics_timestamp_seconds": [_vec(now)],
+                "kopia_repo_probe_success": [_vec(1, repo="rsync-main", name="rsync.net main")],
+                "kopia_repo_used_bytes": [_vec(used, repo="rsync-main", name="rsync.net main")],
+                "kopia_repo_quota_bytes": [_vec(10**12, repo="rsync-main", name="rsync.net main")],
+            }
+
+        cases = [
+            (840_000_000_000, 84, None),
+            (850_000_000_000, 85,
+             "BACKUP REPO WARNING: rsync.net main at 85% of quota, 150.0 GB free"),
+            (900_000_000_000, 90,
+             "BACKUP REPO WARNING: rsync.net main at 90% of quota, 100.0 GB free"),
+            (960_000_000_000, 96,
+             "BACKUP REPO CRITICAL: rsync.net main at 96% of quota, 40.0 GB free"),
+        ]
+        for used, pct, expected in cases:
+            with self.subTest(pct=pct):
+                with self.run_check(data_for(used)):
+                    out = await monitoring.check_prometheus()
+                if expected is None:
+                    self.assertEqual(out["alerts"], [])
+                else:
+                    self.assertEqual(out["alerts"], [expected])
+                self.assertIn(f"({pct}%)", out["info"][0])
+
+    async def test_backup_repo_probe_failed_without_size(self):
+        data = {
+            "kopia_repo_metrics_timestamp_seconds": [_vec(time.time())],
+            "kopia_repo_probe_success": [
+                _vec(0, repo="rsync-main", name="rsync.net main"),
+            ],
+        }
+        with self.run_check(data):
+            out = await monitoring.check_prometheus()
+        self.assertEqual(out["alerts"],
+                         ["BACKUP REPO WARNING: rsync.net main status check failed"])
+        self.assertEqual(out["info"],
+                         ["Offsite backup rsync.net main: status unavailable"])
+
+    async def test_backup_repo_metrics_timestamp_stale(self):
+        now = time.time()
+        data = {
+            "kopia_repo_metrics_timestamp_seconds": [_vec(now - 5 * 3600 - 60)],
+            "kopia_repo_probe_success": [
+                _vec(1, repo="gdrive", name="Google Drive"),
+            ],
+            "kopia_repo_used_bytes": [
+                _vec(1686366362133, repo="gdrive", name="Google Drive"),
+            ],
+            "kopia_repo_quota_bytes": [
+                _vec(2203318222848, repo="gdrive", name="Google Drive"),
+            ],
+        }
+        with self.run_check(data):
+            out = await monitoring.check_prometheus()
+        self.assertEqual(out["alerts"],
+                         ["BACKUP REPO WARNING: repo status not collected for 5h"])
+        self.assertIn(
+            "Offsite backup Google Drive: 1.69 TB of 2.20 TB used (77%), 517.0 GB free",
+            out["info"],
+        )
+
+    async def test_backup_repo_stale_sources_and_errors(self):
+        now = time.time()
+        data = {
+            "kopia_repo_metrics_timestamp_seconds": [_vec(now)],
+            "kopia_repo_probe_success": [_vec(1, repo="rsync-main", name="rsync.net main")],
+            "kopia_repo_used_bytes": [_vec(90158000000, repo="rsync-main", name="rsync.net main")],
+            "kopia_repo_quota_bytes": [_vec(1000000000000, repo="rsync-main", name="rsync.net main")],
+            "kopia_repo_stale_sources": [_vec(2, repo="rsync-main", name="rsync.net main")],
+            "kopia_repo_snapshot_errors": [_vec(3, repo="rsync-main", name="rsync.net main")],
+        }
+        with self.run_check(data):
+            out = await monitoring.check_prometheus()
+        self.assertEqual(out["alerts"], [
+            "BACKUP REPO WARNING: rsync.net main: 2 source(s) without a snapshot in 36h",
+            "BACKUP REPO WARNING: rsync.net main: 3 file error(s) in latest snapshots",
+        ])
+
+    async def test_no_kopia_metrics_yields_no_backup_lines(self):
+        with self.run_check({}):
+            out = await monitoring.check_prometheus()
+        self.assertEqual(out, {"alerts": [], "info": []})
+
+    def test_fmt_bytes_boundaries(self):
+        self.assertEqual(monitoring._fmt_bytes(0), "0.0 GB")
+        self.assertEqual(monitoring._fmt_bytes(90_158_000_000), "90.2 GB")
+        self.assertEqual(monitoring._fmt_bytes(999_999_999_999), "1000.0 GB")
+        self.assertEqual(monitoring._fmt_bytes(1_000_000_000_000), "1.00 TB")
+        self.assertEqual(monitoring._fmt_bytes(2_203_318_222_848), "2.20 TB")
+
+    def test_fmt_age_boundaries(self):
+        self.assertEqual(monitoring._fmt_age(0), "0m")
+        self.assertEqual(monitoring._fmt_age(119 * 60), "119m")
+        self.assertEqual(monitoring._fmt_age(2 * 3600), "2h")
+        self.assertEqual(monitoring._fmt_age(47 * 3600 + 59 * 60), "47h")
+        self.assertEqual(monitoring._fmt_age(48 * 3600), "2d")
+        self.assertEqual(monitoring._fmt_age(3 * 86400 + 5), "3d")
+
 
 if __name__ == "__main__":
     unittest.main()

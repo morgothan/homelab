@@ -185,6 +185,127 @@ async def _check_media_pipeline(client: httpx.AsyncClient) -> tuple[list, list]:
     return alerts, info
 
 
+BACKUP_REPO_WARN_PCT = 85
+BACKUP_REPO_CRIT_PCT = 95
+
+
+def _fmt_bytes(n: float) -> str:
+    if n < 1e12:
+        return f"{n / 1e9:.1f} GB"
+    return f"{n / 1e12:.2f} TB"
+
+
+def _fmt_age(seconds: float) -> str:
+    if seconds < 2 * 3600:
+        return f"{int(seconds / 60)}m"
+    if seconds < 48 * 3600:
+        return f"{int(seconds / 3600)}h"
+    return f"{int(seconds / 86400)}d"
+
+
+def _prom_by_repo(result: list[dict]) -> dict[str, float]:
+    by_repo = {}
+    for r in result:
+        metric = r.get("metric") or {}
+        repo = metric.get("repo")
+        if repo is None:
+            continue
+        try:
+            by_repo[repo] = float(r["value"][1])
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+    return by_repo
+
+
+async def _check_backup_repos(client: httpx.AsyncClient) -> tuple[list, list]:
+    alerts, info = [], []
+    ts_r, probe_r, used_r, quota_r, newest_r, active_r, stale_r, errors_r = (
+        await asyncio.gather(
+            _prom_query(client, "kopia_repo_metrics_timestamp_seconds"),
+            _prom_query(client, "kopia_repo_probe_success"),
+            _prom_query(client, "kopia_repo_used_bytes"),
+            _prom_query(client, "kopia_repo_quota_bytes"),
+            _prom_query(client, "kopia_repo_newest_snapshot_timestamp_seconds"),
+            _prom_query(client, "kopia_repo_active_sources"),
+            _prom_query(client, "kopia_repo_stale_sources"),
+            _prom_query(client, "kopia_repo_snapshot_errors"),
+        )
+    )
+    if not ts_r:
+        return alerts, info
+
+    now = time.time()
+    collected_age = now - _prom_val(ts_r)
+    if collected_age > 3 * 3600:
+        alerts.append(
+            f"BACKUP REPO WARNING: repo status not collected for {int(collected_age / 3600)}h"
+        )
+
+    probes = _prom_by_repo(probe_r)
+    names = {}
+    for result in (probe_r, used_r, quota_r, newest_r, active_r, stale_r, errors_r):
+        for r in result:
+            metric = r.get("metric") or {}
+            repo = metric.get("repo")
+            if repo is not None and metric.get("name"):
+                names.setdefault(repo, metric["name"])
+    used_by = _prom_by_repo(used_r)
+    quota_by = _prom_by_repo(quota_r)
+    newest_by = _prom_by_repo(newest_r)
+    active_by = _prom_by_repo(active_r)
+    stale_by = _prom_by_repo(stale_r)
+    errors_by = _prom_by_repo(errors_r)
+
+    for repo in sorted(probes):
+        name = names.get(repo) or repo
+        used = used_by.get(repo)
+        quota = quota_by.get(repo)
+        if probes[repo] == 0:
+            alerts.append(f"BACKUP REPO WARNING: {name} status check failed")
+            if used is None or quota is None:
+                info.append(f"Offsite backup {name}: status unavailable")
+                continue
+
+        parts = [f"Offsite backup {name}"]
+        if used is not None and quota:
+            pct = int(round(used / quota * 100))
+            free = max(quota - used, 0)
+            parts.append(
+                f": {_fmt_bytes(used)} of {_fmt_bytes(quota)} used "
+                f"({pct}%), {_fmt_bytes(free)} free"
+            )
+            if pct >= BACKUP_REPO_CRIT_PCT:
+                alerts.append(
+                    f"BACKUP REPO CRITICAL: {name} at {pct}% of quota, "
+                    f"{_fmt_bytes(free)} free"
+                )
+            elif pct >= BACKUP_REPO_WARN_PCT:
+                alerts.append(
+                    f"BACKUP REPO WARNING: {name} at {pct}% of quota, "
+                    f"{_fmt_bytes(free)} free"
+                )
+        newest = newest_by.get(repo)
+        if newest is not None:
+            parts.append(f", newest snapshot {_fmt_age(now - newest)} ago")
+        active = active_by.get(repo)
+        if active is not None:
+            parts.append(f", {int(active)} sources")
+        info.append("".join(parts))
+
+        stale = stale_by.get(repo)
+        if stale is not None and stale > 0:
+            alerts.append(
+                f"BACKUP REPO WARNING: {name}: {int(stale)} source(s) without a snapshot in 36h"
+            )
+        errors = errors_by.get(repo)
+        if errors is not None and errors > 0:
+            alerts.append(
+                f"BACKUP REPO WARNING: {name}: {int(errors)} file error(s) in latest snapshots"
+            )
+
+    return alerts, info
+
+
 async def check_prometheus() -> dict:
     """Query Prometheus for infrastructure health metrics.
 
@@ -196,6 +317,7 @@ async def check_prometheus() -> dict:
         async with httpx.AsyncClient(timeout=15) as client:
             results = await asyncio.gather(
                 _check_ups(client),
+                _check_backup_repos(client),
                 _check_disk(client),
                 _check_tls_certs(client),
                 _check_adguard_metrics(client),
