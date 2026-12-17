@@ -47,11 +47,20 @@ if not repo_pw:
     print("Error: KOPIA_REPO_PW not found in OpenBao (kv/docker/misc)", file=sys.stderr)
     sys.exit(1)
 
-snap = subprocess.run(
-    ["docker", "exec", "-e", f"KOPIA_PASSWORD={repo_pw}",
-     "kopia-webui", "kopia", "snapshot", "create", "/data/homeassistant"],
-    capture_output=True, text=True,
-)
-print(snap.stdout, end="")
-print(snap.stderr, end="", file=sys.stderr)
-sys.exit(snap.returncode)
+# Second copy: rsync.net main repo (offsite #2). Own config + cache dir; the
+# image's KOPIA_CACHE_DIRECTORY env would otherwise point it at the Gdrive cache.
+REPOS = [
+    ["kopia-webui", "kopia"],
+    ["-e", "KOPIA_CACHE_DIRECTORY=/app/cache/rsync", "kopia-webui", "kopia", "--config-file=/app/config/rsync.config"],
+]
+
+rc = 0
+for target in REPOS:
+    snap = subprocess.run(
+        ["docker", "exec", "-e", f"KOPIA_PASSWORD={repo_pw}", *target, "snapshot", "create", "/data/homeassistant"],
+        capture_output=True, text=True,
+    )
+    print(snap.stdout, end="")
+    print(snap.stderr, end="", file=sys.stderr)
+    rc = rc or snap.returncode
+sys.exit(rc)
