@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""
+kopia-repo-metrics — Export offsite Kopia repository status as Prometheus
+textfile metrics. Runs hourly from cron on the traefik host and writes a
+node_exporter textfile with repo quota usage and snapshot freshness.
+
+Usage:
+  kopia-repo-metrics [--stdout] [--out PATH]
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _openbao import fetch_secrets
+
+DEFAULT_OUT = Path("/var/lib/prometheus/node-exporter/kopia_repos.prom")
+ACTIVE_WINDOW_SECONDS = 30 * 24 * 60 * 60
+STALE_WINDOW_SECONDS = 36 * 60 * 60
+
+REPOS = [
+    {"repo": "gdrive", "name": "Google Drive", "provider": "google-drive"},
+    {"repo": "rsync-main", "name": "rsync.net main", "provider": "rsync.net"},
+    {"repo": "rsync-photos", "name": "rsync.net photos", "provider": "rsync.net"},
+]
+
+
+def run(argv, env=None):
+    result = subprocess.run(
+        argv, capture_output=True, text=True, timeout=180, check=True, env=env
+    )
+    return result.stdout
+
+
+def parse_rsync_quota(text):
+    for line in text.splitlines():
+        fields = line.split()
+        if fields and fields[0] == "data1" and len(fields) >= 3:
+            return round(float(fields[1]) * 1e9), round(float(fields[2]) * 1e9)
+    raise ValueError("no data1 line in rsync quota output")
+
+
+def parse_rclone_about(text):
+    data = json.loads(text)
+    try:
+        total, free = int(data["total"]), int(data["free"])
+    except (KeyError, TypeError) as exc:
+        raise ValueError("rclone about output missing total or free") from exc
+    return total - free, total
+
+
+def _parse_snapshot_time(value):
+    return datetime.fromisoformat(
+        re.sub(r"(\.\d{6})\d+", r"\1", value.replace("Z", "+00:00"))
+    ).timestamp()
+
+
+def snapshot_freshness(snaps, now):
+    now = float(now)
+    latest = {}
+    newest = None
+    for snap in snaps:
+        source = snap.get("source") or {}
+        key = (source.get("host"), source.get("userName"), source.get("path"))
+        started = _parse_snapshot_time(snap.get("startTime"))
+        if newest is None or started > newest:
+            newest = started
+        current = latest.get(key)
+        if current is None or started > current[0]:
+            latest[key] = (started, snap)
+    active = stale = errors = 0
+    for started, snap in latest.values():
+        age = now - started
+        if age <= ACTIVE_WINDOW_SECONDS:
+            active += 1
+            if age > STALE_WINDOW_SECONDS:
+                stale += 1
+            errors += int((snap.get("stats") or {}).get("errorCount") or 0)
+    return {"newest": newest, "active": active, "stale": stale, "errors": errors}
+
+
+def _probe_gdrive_quota():
+    out = run(["docker", "exec", "kopia-webui", "rclone", "about", "Gdrive:", "--json"])
+    return parse_rclone_about(out)
+
+
+def _probe_rsync_quota(account):
+    out = run([
+        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+        account, "quota",  # ssh Host alias from ~/.ssh/config (account IDs stay out of git)
+    ])
+    return parse_rsync_quota(out)
+
+
+def _probe_main_snapshots(now):
+    password = (fetch_secrets() or {}).get("KOPIA_REPO_PW")
+    if not password:
+        raise RuntimeError("KOPIA_REPO_PW missing from OpenBao")
+    argv = [
+        "docker", "exec", "-e", "KOPIA_PASSWORD",
+        "-e", "KOPIA_CACHE_DIRECTORY=/app/cache/rsync",
+        "kopia-webui", "kopia", "--config-file=/app/config/rsync.config",
+        "snapshot", "list", "--all", "--json",
+    ]
+    out = run(argv, env={**os.environ, "KOPIA_PASSWORD": password})
+    snaps = json.loads(out)
+    if not isinstance(snaps, list):
+        raise ValueError("kopia snapshot list output is not a JSON array")
+    return snapshot_freshness(snaps, now)
+
+
+def _run_probe(repo, probe, fn):
+    try:
+        return True, fn()
+    except Exception as exc:
+        print(f"kopia-repo-metrics: {repo} {probe} failed: {exc}", file=sys.stderr)
+        return False, None
+
+
+def collect_repo(repo, now):
+    label = repo["repo"]
+    result = {
+        "repo": label, "name": repo["name"], "provider": repo["provider"],
+        "probe_success": True, "quota": None, "snapshots": None,
+    }
+    if label == "gdrive":
+        ok, quota = _run_probe(label, "quota", _probe_gdrive_quota)
+    else:
+        ok, quota = _run_probe(label, "quota", lambda: _probe_rsync_quota(label))
+    if ok:
+        result["quota"] = quota
+    else:
+        result["probe_success"] = False
+    if label == "rsync-main":
+        ok, snapshots = _run_probe(label, "snapshot", lambda: _probe_main_snapshots(now))
+        if ok:
+            result["snapshots"] = snapshots
+        else:
+            result["probe_success"] = False
+    return result
+
+
+def _quota_value(index):
+    return lambda r: None if r.get("quota") is None else r["quota"][index]
+
+
+def _snap_value(key):
+    def getter(r):
+        snapshots = r.get("snapshots")
+        if r["repo"] != "rsync-main" or snapshots is None:
+            return None
+        return snapshots.get(key) if key == "newest" else snapshots[key]
+    return getter
+
+
+_RENDER_METRICS = [
+    ("kopia_repo_probe_success",
+     "Whether every probe for the repository succeeded (1) or any failed (0).",
+     lambda r: int(r["probe_success"])),
+    ("kopia_repo_used_bytes", "Bytes used in the repository.", _quota_value(0)),
+    ("kopia_repo_quota_bytes", "Repository quota in bytes.", _quota_value(1)),
+    ("kopia_repo_newest_snapshot_timestamp_seconds",
+     "Unix timestamp of the newest snapshot in the repository.", _snap_value("newest")),
+    ("kopia_repo_active_sources",
+     "Number of sources with a snapshot within the last 30 days.", _snap_value("active")),
+    ("kopia_repo_stale_sources",
+     "Number of active sources whose latest snapshot is older than 36 hours.", _snap_value("stale")),
+    ("kopia_repo_snapshot_errors",
+     "Total errorCount in the latest snapshot of each active source.", _snap_value("errors")),
+]
+
+
+def render(results, now):
+    lines = []
+    for name, help_text, getter in _RENDER_METRICS:
+        lines.append(f"# HELP {name} {help_text}")
+        lines.append(f"# TYPE {name} gauge")
+        for result in results:
+            value = getter(result)
+            if value is not None:
+                labels = (f'repo="{result["repo"]}",name="{result["name"]}",'
+                          f'provider="{result["provider"]}"')
+                lines.append(f"{name}{{{labels}}} {int(value)}")
+    lines.append("# HELP kopia_repo_metrics_timestamp_seconds Unix timestamp when the metrics were collected.")
+    lines.append("# TYPE kopia_repo_metrics_timestamp_seconds gauge")
+    lines.append(f"kopia_repo_metrics_timestamp_seconds {int(now)}")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Export offsite Kopia repo status as Prometheus textfile metrics."
+    )
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT,
+                        help="Output path (default: %(default)s)")
+    parser.add_argument("--stdout", action="store_true",
+                        help="Print metrics to stdout instead of writing a file.")
+    args = parser.parse_args(argv)
+    now = time.time()
+    results = [collect_repo(repo, now) for repo in REPOS]
+    output = render(results, now)
+    if args.stdout:
+        sys.stdout.write(output)
+    else:
+        out = Path(args.out)
+        tmp = out.with_name(out.name + ".tmp")
+        tmp.write_text(output, encoding="utf-8")
+        os.replace(tmp, out)
+    return 0 if all(result["probe_success"] for result in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
