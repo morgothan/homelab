@@ -14,6 +14,7 @@ Usage:
   kopia-homeassistant-backup
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -57,8 +58,8 @@ REPOS = [
 rc = 0
 for target in REPOS:
     snap = subprocess.run(
-        ["docker", "exec", "-e", f"KOPIA_PASSWORD={repo_pw}", *target, "snapshot", "create", "/data/homeassistant"],
-        capture_output=True, text=True,
+        ["docker", "exec", "-e", "KOPIA_PASSWORD", *target, "snapshot", "create", "/data/homeassistant"],
+        capture_output=True, text=True, env={**os.environ, "KOPIA_PASSWORD": repo_pw},
     )
     print(snap.stdout, end="")
     print(snap.stderr, end="", file=sys.stderr)
