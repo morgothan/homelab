@@ -1,0 +1,750 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "target": {"limit": 100, "matchAny": false, "tags": [], "type": "dashboard"},
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "DGX Spark hardware telemetry: GPU (nvidia-smi), unified memory, CPU/thermals, disk, RoCE/RDMA, kernel GPU/OOM events, token totals and GPU-side energy estimate. Fed by node_exporter textfile metrics and TensorFold /metrics; provisioned from grafana/dashboards/vllm/spark-hardware.json.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [
+    {"asDropdown": false, "icon": "dashboard", "includeVars": false, "keepTime": true, "tags": [], "targetBlank": false, "title": "TensorFold TP2", "tooltip": "", "type": "link", "url": "/d/tensorfold-tp2"}
+  ],
+  "panels": [
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0}, "id": 100, "panels": [], "title": "Overview", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Prometheus scrape of TensorFold /metrics; 0 means the inference API/metrics endpoint is unreachable.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]},
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 0, "y": 1},
+      "id": 101,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "up{job=\"vllm\"}", "legendFormat": "TensorFold", "refId": "A"}],
+      "title": "TensorFold Endpoint",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Unified-pool MemAvailable per Spark. Red below 1.5 GiB, orange below 3 GiB.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 1610612736}, {"color": "green", "value": 3221225472}]},
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 6, "y": 1},
+      "id": 102,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value_and_name", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_memory_MemAvailable_bytes{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "Unified Memory Headroom",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU die temperature from nvidia-smi. Orange at 85 °C, red at 90 °C.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 85}, {"color": "red", "value": 90}]},
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 12, "y": 1},
+      "id": 103,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value_and_name", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_temperature_celsius{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Temperature",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU board power draw from nvidia-smi.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "watt"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 18, "y": 1},
+      "id": 104,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value_and_name", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_power_watts{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Power",
+      "type": "stat"
+    },
+
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 7}, "id": 110, "panels": [], "title": "GPU (nvidia-smi)", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU die temperature from nvidia-smi. Orange threshold 85 °C, red 90 °C.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "line"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 85}, {"color": "red", "value": 90}]},
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8},
+      "id": 111,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_temperature_celsius{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Temperature",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU utilization from nvidia-smi (0-100%).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8},
+      "id": 112,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "100 * spark_gpu_utilization_ratio{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Utilization",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU board power draw in watts.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "watt"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 8},
+      "id": 113,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_power_watts{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Power Draw",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Current SM clock vs hardware maximum. The 2400 MHz clock cap shows as current ~2370-2390 MHz.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "hertz"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 16},
+      "id": 114,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_clock_current_hertz{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} current", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_clock_max_hertz{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} max", "refId": "B"}
+      ],
+      "title": "GPU SM Clock",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "1 while a throttle reason is active (thermal, power, hw), else 0, from nvidia-smi clocks_throttle_reasons.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "stepAfter", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "decimals": 0,
+          "mappings": [],
+          "max": 1,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]},
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 16},
+      "id": 115,
+      "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": true, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_throttled{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} {{reason}}", "refId": "A"}],
+      "title": "GPU Throttle Active",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU memory used by process name (nvidia-smi compute-apps sum). On GB10 this is the GPU-allocated share of the unified pool; process names may differ between nodes.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "stepAfter", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 16},
+      "id": 116,
+      "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_gpu_process_memory_bytes{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} {{process}}", "refId": "A"}],
+      "title": "GPU Processes (compute-apps)",
+      "type": "timeseries"
+    },
+
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 24}, "id": 120, "panels": [], "title": "Unified Memory, CPU & Thermals", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Unified-pool MemAvailable per Spark. Red below 1.5 GiB, orange below 3 GiB.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "line"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "orange", "value": 1610612736}, {"color": "green", "value": 3221225472}]},
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 25},
+      "id": 121,
+      "options": {"legend": {"calcs": ["lastNotNull", "min"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_memory_MemAvailable_bytes{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "Unified Memory Headroom",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GB10 unified-memory GPU-active and reclaimable counters from /proc/meminfo via node_exporter.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 25},
+      "id": 122,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_memory_GPUActive_bytes{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} GPUActive", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_memory_GPUReclaim_bytes{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} GPUReclaim", "refId": "B"}
+      ],
+      "title": "GPU Active / Reclaim Memory",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "CPU utilization across all cores derived from node_cpu_seconds_total.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 25},
+      "id": 123,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "100 - (avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\",instance=~\"spark.*:9100\"}[5m])) * 100)", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "CPU Utilization",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Hottest ACPI thermal zone per Spark (GB10 has no CPU package sensor; acpitz reports board zones).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 33},
+      "id": 124,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "max by (instance) (node_hwmon_temp_celsius{instance=~\"spark.*:9100\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{instance=~\"spark.*:9100\", chip_name=~\"acpitz.*\"})", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "CPU / Board Temperature (acpitz)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "NVMe and ConnectX ASIC temperatures from hwmon via node_exporter.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 33},
+      "id": 125,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "max by (instance, chip_name) (node_hwmon_temp_celsius{instance=~\"spark.*:9100\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{instance=~\"spark.*:9100\", chip_name=~\"mlx5|nvme\"})", "legendFormat": "{{instance}} {{chip_name}}", "refId": "A"}],
+      "title": "NVMe / ASIC Temperatures",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Root filesystem used percentage per Spark.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 33},
+      "id": 126,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "100 * (1 - node_filesystem_avail_bytes{instance=~\"spark.*:9100\",mountpoint=\"/\"} / node_filesystem_size_bytes{instance=~\"spark.*:9100\",mountpoint=\"/\"})", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "Root Filesystem Usage",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "RX/TX throughput on the management interface and the two active RoCE netdevs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 41},
+      "id": 127,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "rate(node_network_receive_bytes_total{instance=~\"spark.*:9100\",device=~\"enP7s7|enP2p1s0f0np0|enp1s0f0np0\"}[$__rate_interval]) * 8", "legendFormat": "{{instance}} {{device}} RX", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "rate(node_network_transmit_bytes_total{instance=~\"spark.*:9100\",device=~\"enP7s7|enP2p1s0f0np0|enp1s0f0np0\"}[$__rate_interval]) * 8", "legendFormat": "{{instance}} {{device}} TX", "refId": "B"}
+      ],
+      "title": "Network Throughput (mgmt + active RoCE netdevs)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "1-minute and 5-minute load average per Spark.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 41},
+      "id": 128,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_load1{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} 1m", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_load5{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} 5m", "refId": "B"}
+      ],
+      "title": "CPU Load Average",
+      "type": "timeseries"
+    },
+
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 49}, "id": 130, "panels": [], "title": "RoCE / RDMA (CX7)", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Link state for the two active 200 Gb/s CX7 ports; 4 = ACTIVE, 1 = DOWN. Unused s0f1 ports are excluded.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "stepAfter", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "decimals": 0,
+          "mappings": [{"type": "value", "options": {"1": {"text": "DOWN", "color": "red"}, "2": {"text": "INIT", "color": "orange"}, "3": {"text": "ARMED", "color": "yellow"}, "4": {"text": "ACTIVE", "color": "green"}}}],
+          "max": 5,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 4}]},
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 50},
+      "id": 131,
+      "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_infiniband_state_id{instance=~\"spark.*:9100\",device=~\"roceP2p1s0f0|rocep1s0f0\"}", "legendFormat": "{{instance}} {{device}}", "refId": "A"}],
+      "title": "RoCE Link State",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Negotiated link rate for the two active CX7 ports. Expected 200 Gb/s each.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 50},
+      "id": 132,
+      "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "node_infiniband_rate_bytes_per_second{instance=~\"spark.*:9100\",device=~\"roceP2p1s0f0|rocep1s0f0\"} * 8", "legendFormat": "{{instance}} {{device}}", "refId": "A"}],
+      "title": "RoCE Link Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "RDMA payload throughput (RX/TX) on the two active CX7 ports.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 50},
+      "id": 133,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "rate(node_infiniband_port_data_received_bytes_total{instance=~\"spark.*:9100\",device=~\"roceP2p1s0f0|rocep1s0f0\"}[$__rate_interval]) * 8", "legendFormat": "{{instance}} {{device}} RX", "refId": "A"},
+        {"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "rate(node_infiniband_port_data_transmitted_bytes_total{instance=~\"spark.*:9100\",device=~\"roceP2p1s0f0|rocep1s0f0\"}[$__rate_interval]) * 8", "legendFormat": "{{instance}} {{device}} TX", "refId": "B"}
+      ],
+      "title": "RoCE Traffic (RX/TX)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Rise in RDMA hardware loss/pressure counters over 5 minutes; only non-zero series are shown.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "bars", "fillOpacity": 20, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 1, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 58},
+      "id": 134,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": true, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "increase(spark_roce_hw_counter_total{instance=~\"spark.*:9100\",device=~\"roceP2p1s0f0|rocep1s0f0\",counter=~\"packet_seq_err|local_ack_timeout_err|implied_nak_seq_err|req_rnr_retries_exceeded|req_transport_retries_exceeded|rx_icrc_encapsulated|out_of_buffer|rnr_nak_retry_err\"}[5m]) > 0", "legendFormat": "{{instance}} {{device}} {{counter}}", "refId": "A"}],
+      "title": "RDMA HW Loss / Pressure Events (5m increase)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Rise in RDMA ECN/CNP counters over 5 minutes; only non-zero series are shown.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "bars", "fillOpacity": 20, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 1, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 58},
+      "id": 135,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": true, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "increase(spark_roce_hw_counter_total{instance=~\"spark.*:9100\",device=~\"roceP2p1s0f0|rocep1s0f0\",counter=~\"np_ecn_marked_roce_packets|np_cnp_sent|rp_cnp_handled|rp_cnp_ignored\"}[5m]) > 0", "legendFormat": "{{instance}} {{device}} {{counter}}", "refId": "A"}],
+      "title": "RDMA ECN / CNP Events (5m increase)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Rise in Ethernet PHY error/discard counters over 5 minutes; only non-zero series are shown.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "bars", "fillOpacity": 20, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 1, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 66},
+      "id": 136,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": true, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "increase(spark_roce_eth_counter_total{instance=~\"spark.*:9100\",device=~\"enP2p1s0f0np0|enp1s0f0np0\",counter=~\"rx_discards_phy|tx_discards_phy|rx_crc_errors_phy|rx_symbol_err_phy|rx_pcs_symbol_err_phy|rx_out_of_buffer\"}[5m]) > 0", "legendFormat": "{{instance}} {{device}} {{counter}}", "refId": "A"}],
+      "title": "Ethernet PHY Errors / Discards (5m increase)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Pause control frames per second on the active RoCE netdevs (normal flow-control traffic).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "pps"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 66},
+      "id": 137,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "rate(spark_roce_eth_counter_total{instance=~\"spark.*:9100\",device=~\"enP2p1s0f0np0|enp1s0f0np0\",counter=~\"rx_pause_ctrl_phy|tx_pause_ctrl_phy\"}[$__rate_interval])", "legendFormat": "{{instance}} {{device}} {{counter}}", "refId": "A"}],
+      "title": "RoCE Pause Frames/s",
+      "type": "timeseries"
+    },
+
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 74}, "id": 140, "panels": [], "title": "Kernel GPU / OOM Events & Exporter Health", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Cumulative kernel events counted by spark-metrics since installation: NVRM Xid, NV_ERR_NO_MEMORY, OOM kills.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "stepAfter", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 75},
+      "id": 141,
+      "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_kernel_event_total{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} {{event}}", "refId": "A"}],
+      "title": "Kernel GPU / OOM Events",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Latest spark-metrics collection success per collector (1 = OK, 0 = failed).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "thresholds"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "stepAfter", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "decimals": 0,
+          "mappings": [{"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}],
+          "max": 1,
+          "min": 0,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]},
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 75},
+      "id": 142,
+      "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "spark_metrics_collector_success{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} {{collector}}", "refId": "A"}],
+      "title": "Exporter Collector Success",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Seconds since each spark-metrics collector last succeeded. Normal values are under ~60 s (kernel scans every ~55 s).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "palette-classic"},
+          "custom": {"axisBorderShow": false, "axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "barAlignment": 0, "barWidthFactor": 0.6, "drawStyle": "line", "fillOpacity": 10, "gradientMode": "none", "hideFrom": {"legend": false, "tooltip": false, "viz": false}, "insertNulls": false, "lineInterpolation": "linear", "lineWidth": 2, "pointSize": 5, "scaleDistribution": {"type": "linear"}, "showPoints": "never", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}, "thresholdsStyle": {"mode": "off"}},
+          "mappings": [],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]},
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 75},
+      "id": 143,
+      "options": {"legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "none"}},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "time() - spark_metrics_last_success_timestamp_seconds{instance=~\"spark.*:9100\"}", "legendFormat": "{{instance}} {{collector}}", "refId": "A"}],
+      "title": "Exporter Last Success Age",
+      "type": "timeseries"
+    },
+
+    {"collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 83}, "id": 150, "panels": [], "title": "Tokens & Energy (GPU-side estimate)", "type": "row"},
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Generation tokens in the last 24 h from TensorFold counters (increase handles counter resets).",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}, "unit": "short"},
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 0, "y": 84},
+      "id": 151,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "sum(increase(tensorfold:generation_tokens_total[24h]))", "legendFormat": "Output tokens", "refId": "A"}],
+      "title": "Output Tokens (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Prompt tokens in the last 24 h from TensorFold counters.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}, "unit": "short"},
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 6, "y": 84},
+      "id": 152,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "sum(increase(tensorfold:prompt_tokens_total[24h]))", "legendFormat": "Prompt tokens", "refId": "A"}],
+      "title": "Prompt Tokens (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Share of prompt tokens served from the TensorFold prefix cache in the last 24 h.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "mappings": [], "max": 100, "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}, "unit": "percent"},
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 12, "y": 84},
+      "id": 153,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "100 * sum(increase(tensorfold:prompt_tokens_cached_total[24h])) / clamp_min(sum(increase(tensorfold:prompt_tokens_total[24h])), 1)", "legendFormat": "Prefix cache share", "refId": "A"}],
+      "title": "Prefix Cache Share (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "Per-Spark GPU board power averaged over 24 h. Excludes CPU/board; UniFi PDU remains wall-power source of truth.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}, "unit": "watt"},
+        "overrides": []
+      },
+      "gridPos": {"h": 6, "w": 6, "x": 18, "y": 84},
+      "id": 154,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value_and_name", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "avg_over_time(spark_gpu_power_watts{instance=~\"spark.*:9100\"}[24h])", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Average Power (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU-side energy estimate over the selected dashboard range: average GPU power × range hours. Excludes CPU/board; UniFi PDU remains wall-power source of truth.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}, "unit": "watth"},
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 90},
+      "id": 155,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value_and_name", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "avg_over_time(spark_gpu_power_watts{instance=~\"spark.*:9100\"}[$__range]) * ($__range_s / 3600)", "legendFormat": "{{instance}}", "refId": "A"}],
+      "title": "GPU Energy (dashboard range, GPU-only)",
+      "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus-vllm"},
+      "description": "GPU-side energy estimate per 1,000 generation tokens over the last 24 h: summed Spark GPU power (both nodes) × 24 h × 1000 ÷ generation tokens. Excludes CPU/board; no data when no tokens in the last 24 h.",
+      "fieldConfig": {
+        "defaults": {"color": {"mode": "thresholds"}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}, "unit": "watth"},
+        "overrides": []
+      },
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 90},
+      "id": 156,
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "showPercentChange": false, "textMode": "value", "wideLayout": true},
+      "pluginVersion": "12.3.0",
+      "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus-vllm"}, "expr": "(sum(avg_over_time(spark_gpu_power_watts{instance=~\"spark.*:9100\"}[24h])) * 24 * 1000) / (sum(increase(tensorfold:generation_tokens_total[24h])) > 0)", "legendFormat": "Wh / 1k output tokens", "refId": "A"}],
+      "title": "GPU Wh per 1k Output Tokens (24h, GPU-only)",
+      "type": "stat"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 42,
+  "tags": ["spark", "hardware", "roce", "nvidia", "provisioned"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+  "title": "DGX Spark Hardware",
+  "uid": "dgx-spark-hardware",
+  "version": 1
+}

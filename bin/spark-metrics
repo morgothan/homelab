@@ -1,0 +1,647 @@
+#!/usr/bin/env python3
+"""spark-metrics — export DGX Spark GPU, RoCE and kernel event metrics as
+node_exporter textfile metrics.
+
+Runs on each Spark from a 15 s systemd timer, writes
+/var/lib/prometheus/node-exporter/spark_{gpu,roce,kernel,metrics_status}.prom.
+GPU (nvidia-smi) and RoCE (sysfs hw_counters + ethtool -S) are collected every
+run; the kernel journal is scanned at most once per KERNEL_SCAN_INTERVAL.
+
+Usage:
+  spark-metrics [--out-dir PATH] [--state-dir PATH]
+"""
+
+import argparse
+import csv
+import io
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+DEFAULT_OUT_DIR = Path("/var/lib/prometheus/node-exporter")
+DEFAULT_STATE_DIR = Path("/var/lib/spark-metrics")
+INFINIBAND_ROOT = Path("/sys/class/infiniband")
+JOURNAL_BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+KERNEL_SCAN_INTERVAL = 55.0
+MIB = 1024 * 1024
+
+GPU_QUERY_FIELDS = ",".join(
+    [
+        "index",
+        "name",
+        "uuid",
+        "temperature.gpu",
+        "utilization.gpu",
+        "power.draw",
+        "clocks.current.graphics",
+        "clocks.max.graphics",
+        "clocks_throttle_reasons.hw_thermal_slowdown",
+        "clocks_throttle_reasons.sw_thermal_slowdown",
+        "clocks_throttle_reasons.hw_slowdown",
+        "clocks_throttle_reasons.sw_power_cap",
+    ]
+)
+COMPUTE_APPS_FIELDS = "pid,process_name,used_gpu_memory,gpu_uuid"
+
+ETH_COUNTER_RE = re.compile(
+    r"^(?:(?:rx|tx)_(?:discards_phy|crc_errors_phy|symbol_err_phy|"
+    r"pcs_symbol_err_phy|pause_ctrl_phy|out_of_buffer)"
+    r"|rx_prio[0-7]_(?:pause|discards)|tx_prio[0-7]_pause)$"
+)
+ETH_LINE_RE = re.compile(r"^\s*([A-Za-z0-9_]+):\s*(\d+)\s*$")
+KERNEL_EVENTS = ("xid", "nv_err_nomemory", "oom_kill")
+
+
+def escape_label_value(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def format_labels(labels):
+    if not labels:
+        return ""
+    parts = [
+        f'{key}="{escape_label_value(value)}"'
+        for key, value in sorted(labels.items())
+        if value is not None and value != ""
+    ]
+    return "{" + ",".join(parts) + "}" if parts else ""
+
+
+def format_value(value):
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        if value.is_integer():
+            return str(int(value))
+        return str(value)
+    return None
+
+
+def render_families(families):
+    """Render [(name, type, help, [(labels, value), ...]), ...] deterministically."""
+    lines = []
+    for name, metric_type, help_text, samples in families:
+        samples = [(labels, value) for labels, value in samples if format_value(value) is not None]
+        if not samples:
+            continue
+        lines.append(f"# HELP {name} {help_text}")
+        lines.append(f"# TYPE {name} {metric_type}")
+        for labels, value in sorted(samples, key=lambda item: format_labels(item[0])):
+            lines.append(f"{name}{format_labels(labels)} {format_value(value)}")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def parse_number(text):
+    if text is None:
+        return None
+    raw = str(text).strip()
+    if not raw or raw.upper() in {"N/A", "[N/A]"}:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def is_active(text):
+    return str(text or "").strip().lower() in {"active", "1", "true", "yes"}
+
+
+def parse_gpu_rows(text):
+    rows = []
+    for record in csv.reader(io.StringIO(text), skipinitialspace=True):
+        fields = [field.strip() for field in record]
+        if not fields or all(not field for field in fields):
+            continue
+        if len(fields) < 12:
+            raise ValueError(f"unexpected nvidia-smi row with {len(fields)} fields")
+        (
+            index,
+            name,
+            uuid,
+            temperature,
+            utilization,
+            power_draw,
+            sm_clock_mhz,
+            sm_clock_max_mhz,
+            hw_thermal,
+            sw_thermal,
+            hw_slowdown,
+            sw_power_cap,
+        ) = fields[:12]
+        rows.append(
+            {
+                "index": index,
+                "name": name,
+                "uuid": uuid,
+                "temperature": parse_number(temperature),
+                "utilization": parse_number(utilization),
+                "power_draw": parse_number(power_draw),
+                "sm_clock_mhz": parse_number(sm_clock_mhz),
+                "sm_clock_max_mhz": parse_number(sm_clock_max_mhz),
+                "throttle_thermal": is_active(hw_thermal) or is_active(sw_thermal),
+                "throttle_power": is_active(sw_power_cap),
+                "throttle_hw": is_active(hw_slowdown),
+            }
+        )
+    return rows
+
+
+def parse_compute_apps(text, uuid_to_gpu):
+    totals = {}
+    for record in csv.reader(io.StringIO(text), skipinitialspace=True):
+        fields = [field.strip() for field in record]
+        if not fields or all(not field for field in fields):
+            continue
+        if len(fields) < 4:
+            continue
+        _pid, process_name, used_memory, uuid = fields[:4]
+        mib = parse_number(used_memory)
+        if mib is None or mib <= 0 or not process_name:
+            continue
+        gpu = uuid_to_gpu.get(uuid, "unknown")
+        key = (gpu, process_name)
+        totals[key] = totals.get(key, 0) + int(round(mib * MIB))
+    return totals
+
+
+def render_gpu_metrics(rows, compute_apps):
+    if not rows:
+        return ""
+    info, temperatures, utilizations, powers, clocks, max_clocks, throttled = (
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+    )
+    for row in sorted(rows, key=lambda item: item["index"]):
+        gpu = row["index"]
+        info.append(({"gpu": gpu, "name": row["name"], "uuid": row["uuid"]}, 1))
+        if row["temperature"] is not None:
+            temperatures.append(({"gpu": gpu}, row["temperature"]))
+        if row["utilization"] is not None:
+            utilizations.append(({"gpu": gpu}, row["utilization"] / 100.0))
+        if row["power_draw"] is not None:
+            powers.append(({"gpu": gpu}, row["power_draw"]))
+        if row["sm_clock_mhz"] is not None:
+            clocks.append(({"gpu": gpu}, row["sm_clock_mhz"] * 1e6))
+        if row["sm_clock_max_mhz"] is not None:
+            max_clocks.append(({"gpu": gpu}, row["sm_clock_max_mhz"] * 1e6))
+        throttled.extend(
+            [
+                ({"gpu": gpu, "reason": "thermal"}, 1 if row["throttle_thermal"] else 0),
+                ({"gpu": gpu, "reason": "power"}, 1 if row["throttle_power"] else 0),
+                ({"gpu": gpu, "reason": "hw"}, 1 if row["throttle_hw"] else 0),
+            ]
+        )
+    processes = [
+        ({"gpu": gpu, "process": process}, int(value))
+        for (gpu, process), value in sorted(compute_apps.items())
+    ]
+    return render_families(
+        [
+            ("spark_gpu_info", "gauge", "GPU identification (always 1).", info),
+            (
+                "spark_gpu_temperature_celsius",
+                "gauge",
+                "GPU die temperature in degrees Celsius.",
+                temperatures,
+            ),
+            (
+                "spark_gpu_utilization_ratio",
+                "gauge",
+                "GPU utilization reported by nvidia-smi (0-1).",
+                utilizations,
+            ),
+            (
+                "spark_gpu_power_watts",
+                "gauge",
+                "GPU board power draw in watts.",
+                powers,
+            ),
+            (
+                "spark_gpu_clock_current_hertz",
+                "gauge",
+                "Current SM clock in hertz.",
+                clocks,
+            ),
+            (
+                "spark_gpu_clock_max_hertz",
+                "gauge",
+                "Maximum SM clock in hertz.",
+                max_clocks,
+            ),
+            (
+                "spark_gpu_throttled",
+                "gauge",
+                "1 while the GPU reports this clock throttle reason active, else 0.",
+                throttled,
+            ),
+            (
+                "spark_gpu_process_memory_bytes",
+                "gauge",
+                "GPU memory used by process name from nvidia-smi compute-apps.",
+                processes,
+            ),
+        ]
+    )
+
+
+def read_roce_hw_counters(root=INFINIBAND_ROOT):
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    out = []
+    for device in sorted(path for path in root.iterdir() if path.is_dir()):
+        ports = device / "ports"
+        if not ports.is_dir():
+            continue
+        for port in sorted(path for path in ports.iterdir() if path.is_dir()):
+            counters_dir = port / "hw_counters"
+            if not counters_dir.is_dir():
+                continue
+            for counter_file in sorted(path for path in counters_dir.iterdir() if path.is_file()):
+                try:
+                    value = int(counter_file.read_text().strip())
+                except (OSError, ValueError):
+                    continue
+                out.append((device.name, port.name, counter_file.name, value))
+    return out
+
+
+def read_rdma_netdevs(root=INFINIBAND_ROOT):
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    names = set()
+    for device in sorted(path for path in root.iterdir() if path.is_dir()):
+        net_dir = device / "device" / "net"
+        if not net_dir.is_dir():
+            continue
+        for netdev in net_dir.iterdir():
+            if netdev.is_dir():
+                names.add(netdev.name)
+    return sorted(names)
+
+
+def parse_ethtool_counters(text):
+    counters = {}
+    for line in str(text or "").splitlines():
+        match = ETH_LINE_RE.match(line)
+        if not match:
+            continue
+        name, value = match.group(1), int(match.group(2))
+        if ETH_COUNTER_RE.match(name):
+            counters[name] = value
+    return counters
+
+
+def render_roce_metrics(hw_counters, eth_counters):
+    return render_families(
+        [
+            (
+                "spark_roce_hw_counter_total",
+                "counter",
+                "RDMA port hardware counter (counter-specific units).",
+                [
+                    ({"device": device, "port": port, "counter": counter}, value)
+                    for device, port, counter, value in sorted(hw_counters)
+                ],
+            ),
+            (
+                "spark_roce_eth_counter_total",
+                "counter",
+                "Ethernet PHY/netdev counter from ethtool -S (counter-specific units).",
+                [
+                    ({"device": device, "counter": counter}, value)
+                    for device, counter, value in sorted(eth_counters)
+                ],
+            ),
+        ]
+    )
+
+
+def classify_kernel_message(message):
+    if not isinstance(message, str):
+        return None
+    if "NVRM: Xid" in message:
+        return "xid"
+    if "NV_ERR_NO_MEMORY" in message:
+        return "nv_err_nomemory"
+    if re.search(r"Out of memory: Killed process|oom-kill:", message):
+        return "oom_kill"
+    return None
+
+
+def parse_journal_output(lines):
+    cursor = None
+    counts = {event: 0 for event in KERNEL_EVENTS}
+    for raw in lines:
+        line = str(raw).strip()
+        if not line:
+            continue
+        if line.startswith("-- cursor: "):
+            cursor = line[len("-- cursor: ") :].strip()
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        message = entry.get("MESSAGE")
+        if isinstance(message, list) and all(isinstance(byte, int) and 0 <= byte <= 255 for byte in message):
+            message = bytes(message).decode("utf-8", "replace")
+        event = classify_kernel_message(message)
+        if event:
+            counts[event] += 1
+    return cursor, counts
+
+
+def render_kernel_metrics(counts):
+    return render_families(
+        [
+            (
+                "spark_kernel_event_total",
+                "counter",
+                "Kernel GPU/OOM events observed by spark-metrics.",
+                [
+                    ({"event": event}, int(counts.get(event, 0)))
+                    for event in ("xid", "nv_err_nomemory", "oom_kill")
+                ],
+            )
+        ]
+    )
+
+
+def render_status_metrics(status):
+    success, last_success = [], []
+    for collector in sorted(status):
+        entry = status.get(collector) or {}
+        success.append(({"collector": collector}, 1 if entry.get("success") else 0))
+        timestamp = entry.get("last_success")
+        if timestamp is not None:
+            last_success.append(({"collector": collector}, timestamp))
+    return render_families(
+        [
+            (
+                "spark_metrics_collector_success",
+                "gauge",
+                "Whether the latest spark-metrics collection attempt succeeded (1) or failed (0).",
+                success,
+            ),
+            (
+                "spark_metrics_last_success_timestamp_seconds",
+                "gauge",
+                "Unix time of the last successful spark-metrics collection.",
+                last_success,
+            ),
+        ]
+    )
+
+
+def write_atomic(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_spark_metrics_", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def load_json(path, default):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data):
+    write_atomic(path, json.dumps(data, sort_keys=True) + "\n")
+
+
+def run_command(argv, timeout=15):
+    return subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+
+
+def collect_gpu():
+    nvidia_smi = shutil.which("nvidia-smi") or "/usr/bin/nvidia-smi"
+    result = run_command(
+        [nvidia_smi, f"--query-gpu={GPU_QUERY_FIELDS}", "--format=csv,noheader,nounits"]
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"nvidia-smi failed: {result.stderr.strip()[:200]}")
+    rows = parse_gpu_rows(result.stdout)
+    if not rows:
+        raise RuntimeError("nvidia-smi returned no GPUs")
+    uuid_to_gpu = {row["uuid"]: row["index"] for row in rows}
+    compute_apps = {}
+    apps = run_command(
+        [nvidia_smi, f"--query-compute-apps={COMPUTE_APPS_FIELDS}", "--format=csv,noheader,nounits"]
+    )
+    if apps.returncode == 0:
+        compute_apps = parse_compute_apps(apps.stdout, uuid_to_gpu)
+    else:
+        print(
+            f"spark-metrics: compute-apps query failed: {apps.stderr.strip()[:200]}",
+            file=sys.stderr,
+        )
+    return render_gpu_metrics(rows, compute_apps)
+
+
+def collect_roce():
+    if not INFINIBAND_ROOT.is_dir() or not any(INFINIBAND_ROOT.iterdir()):
+        raise RuntimeError("no RDMA devices found")
+    hw_counters = read_roce_hw_counters()
+    eth_counters = []
+    ethtool = shutil.which("ethtool") or "/usr/sbin/ethtool"
+    if Path(ethtool).exists():
+        for netdev in read_rdma_netdevs():
+            result = run_command([ethtool, "-S", netdev], timeout=10)
+            if result.returncode != 0:
+                continue
+            for counter, value in parse_ethtool_counters(result.stdout).items():
+                eth_counters.append((netdev, counter, value))
+    if not hw_counters and not eth_counters:
+        raise RuntimeError("no RoCE counters collected")
+    return render_roce_metrics(hw_counters, eth_counters)
+
+
+def boot_id():
+    return JOURNAL_BOOT_ID_PATH.read_text().strip().replace("-", "")
+
+
+def journalctl_bin():
+    return shutil.which("journalctl") or "/usr/bin/journalctl"
+
+
+def current_kernel_cursor():
+    result = run_command(
+        [
+            journalctl_bin(),
+            "-k",
+            "-b",
+            "--no-pager",
+            "-q",
+            "-o",
+            "json",
+            "--output-fields=MESSAGE,_BOOT_ID",
+            "--show-cursor",
+            "-n",
+            "0",
+        ],
+        timeout=10,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"journalctl baseline failed: {result.stderr.strip()[:200]}")
+    cursor, _counts = parse_journal_output(result.stdout.splitlines())
+    return cursor
+
+
+def read_kernel_journal(cursor):
+    args = [
+        journalctl_bin(),
+        "-k",
+        "-b",
+        "--no-pager",
+        "-q",
+        "-o",
+        "json",
+        "--output-fields=MESSAGE,_BOOT_ID",
+        "--show-cursor",
+    ]
+    if cursor:
+        args.append(f"--after-cursor={cursor}")
+    result = run_command(args, timeout=20)
+    if result.returncode != 0:
+        raise RuntimeError(f"journalctl read failed: {result.stderr.strip()[:200]}")
+    return parse_journal_output(result.stdout.splitlines())
+
+
+def collect_kernel(state_path, now):
+    """Return counts when a scan ran, or None when not due yet."""
+    state = load_json(state_path, None)
+    if state is None:
+        cursor = current_kernel_cursor()
+        state = {
+            "boot_id": boot_id(),
+            "cursor": cursor,
+            "counts": {event: 0 for event in KERNEL_EVENTS},
+            "last_scan": now,
+        }
+        save_json(state_path, state)
+        return state["counts"]
+    if now - float(state.get("last_scan", 0)) < KERNEL_SCAN_INTERVAL:
+        return None
+    current_boot = boot_id()
+    counts = {event: int(state.get("counts", {}).get(event, 0)) for event in KERNEL_EVENTS}
+    cursor = state.get("cursor")
+    read_from_start = state.get("boot_id") != current_boot or not cursor
+    new_cursor, delta = read_kernel_journal(None if read_from_start else cursor)
+    for event in KERNEL_EVENTS:
+        counts[event] += delta.get(event, 0)
+    state = {
+        "boot_id": current_boot,
+        "cursor": new_cursor or cursor,
+        "counts": counts,
+        "last_scan": now,
+    }
+    save_json(state_path, state)
+    return counts
+
+
+def clear_domain_file(path):
+    try:
+        write_atomic(path, "")
+    except Exception as exc:
+        print(f"spark-metrics: cannot clear {path}: {exc}", file=sys.stderr)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
+    args = parser.parse_args(argv)
+
+    out_dir = args.out_dir
+    state_dir = args.state_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    status_path = state_dir / "status-state.json"
+    status = load_json(status_path, {})
+
+    gpu_path = out_dir / "spark_gpu.prom"
+    try:
+        write_atomic(gpu_path, collect_gpu())
+        status["gpu"] = {"success": True, "last_success": now}
+    except Exception as exc:
+        print(f"spark-metrics: gpu collection failed: {exc}", file=sys.stderr)
+        clear_domain_file(gpu_path)
+        status["gpu"] = {
+            "success": False,
+            "last_success": (status.get("gpu") or {}).get("last_success"),
+        }
+
+    roce_path = out_dir / "spark_roce.prom"
+    try:
+        write_atomic(roce_path, collect_roce())
+        status["roce"] = {"success": True, "last_success": now}
+    except Exception as exc:
+        print(f"spark-metrics: roce collection failed: {exc}", file=sys.stderr)
+        clear_domain_file(roce_path)
+        status["roce"] = {
+            "success": False,
+            "last_success": (status.get("roce") or {}).get("last_success"),
+        }
+
+    kernel_path = out_dir / "spark_kernel.prom"
+    kernel_state_path = state_dir / "kernel-state.json"
+    try:
+        counts = collect_kernel(kernel_state_path, now)
+        if counts is not None:
+            write_atomic(kernel_path, render_kernel_metrics(counts))
+            status["kernel"] = {"success": True, "last_success": now}
+    except Exception as exc:
+        print(f"spark-metrics: kernel collection failed: {exc}", file=sys.stderr)
+        clear_domain_file(kernel_path)
+        status["kernel"] = {
+            "success": False,
+            "last_success": (status.get("kernel") or {}).get("last_success"),
+        }
+
+    save_json(status_path, status)
+    write_atomic(out_dir / "spark_metrics_status.prom", render_status_metrics(status))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

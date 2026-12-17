@@ -1,0 +1,11 @@
+[Unit]
+Description=Run spark-metrics every 15 seconds
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=1s
+Unit=spark-metrics.service
+
+[Install]
+WantedBy=timers.target

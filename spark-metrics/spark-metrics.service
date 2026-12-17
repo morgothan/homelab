@@ -1,0 +1,8 @@
+[Unit]
+Description=DGX Spark GPU, RoCE and kernel metrics exporter (node_exporter textfile)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/bin/spark-metrics
