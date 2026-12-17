@@ -47,5 +47,7 @@ sudo rm -f /etc/systemd/system/spark-metrics.service \
   /etc/systemd/system/spark-metrics.timer /usr/local/bin/spark-metrics
 sudo systemctl daemon-reload
 sudo rm -f /var/lib/prometheus/node-exporter/spark_*.prom
-sudo rm -rf /var/lib/spark-metrics
+sudo rm -f /var/lib/spark-metrics/kernel-state.json \
+  /var/lib/spark-metrics/status-state.json
+sudo rmdir /var/lib/spark-metrics
 ```

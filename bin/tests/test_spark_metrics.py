@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -235,6 +236,66 @@ class SparkMetricsTests(unittest.TestCase):
             self.assertEqual(path.read_text(), "second\n")
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
             self.assertEqual(list(Path(tmp).glob("*.tmp*")), [])
+
+    def test_collect_kernel_baseline_skip_boot_reset_and_incremental(self):
+        mod = self.mod
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "kernel-state.json"
+            with mock.patch.object(mod, "load_json", return_value=None), mock.patch.object(
+                mod, "current_kernel_cursor", return_value="cursor-1"
+            ), mock.patch.object(mod, "boot_id", return_value="boot-a"), mock.patch.object(
+                mod, "save_json"
+            ) as save:
+                counts = mod.collect_kernel(state_path, 1000.0)
+            self.assertEqual(counts, {"xid": 0, "nv_err_nomemory": 0, "oom_kill": 0})
+            saved = save.call_args[0][1]
+            self.assertEqual(saved["cursor"], "cursor-1")
+            self.assertEqual(saved["boot_id"], "boot-a")
+            self.assertEqual(saved["last_scan"], 1000.0)
+
+            state = {
+                "boot_id": "boot-a",
+                "cursor": "cursor-1",
+                "counts": counts,
+                "last_scan": 1000.0,
+            }
+            with mock.patch.object(mod, "load_json", return_value=state), mock.patch.object(
+                mod, "read_kernel_journal"
+            ) as read:
+                self.assertIsNone(mod.collect_kernel(state_path, 1030.0))
+                read.assert_not_called()
+
+            with mock.patch.object(mod, "load_json", return_value=state), mock.patch.object(
+                mod, "boot_id", return_value="boot-b"
+            ), mock.patch.object(
+                mod,
+                "read_kernel_journal",
+                return_value=(
+                    "cursor-2",
+                    {"xid": 1, "nv_err_nomemory": 0, "oom_kill": 2},
+                ),
+            ) as read, mock.patch.object(mod, "save_json") as save:
+                counts = mod.collect_kernel(state_path, 1100.0)
+            read.assert_called_once_with(None)
+            self.assertEqual(counts, {"xid": 1, "nv_err_nomemory": 0, "oom_kill": 2})
+            saved = save.call_args[0][1]
+            self.assertEqual(saved["boot_id"], "boot-b")
+            self.assertEqual(saved["cursor"], "cursor-2")
+
+            state = saved
+            with mock.patch.object(mod, "load_json", return_value=state), mock.patch.object(
+                mod, "boot_id", return_value="boot-b"
+            ), mock.patch.object(
+                mod,
+                "read_kernel_journal",
+                return_value=(
+                    "cursor-3",
+                    {"xid": 0, "nv_err_nomemory": 1, "oom_kill": 1},
+                ),
+            ) as read, mock.patch.object(mod, "save_json"):
+                counts = mod.collect_kernel(state_path, 1200.0)
+            read.assert_called_once_with("cursor-2")
+            self.assertEqual(counts, {"xid": 1, "nv_err_nomemory": 1, "oom_kill": 3})
 
 
 if __name__ == "__main__":
