@@ -24,6 +24,9 @@ from _openbao import fetch_secrets
 DEFAULT_OUT = Path("/var/lib/prometheus/node-exporter/kopia_repos.prom")
 ACTIVE_WINDOW_SECONDS = 30 * 24 * 60 * 60
 STALE_WINDOW_SECONDS = 36 * 60 * 60
+# Sources dropped on purpose; same env var/default as homelab-news config.py.
+RETIRED_SOURCES = set(filter(None, os.getenv(
+    "KOPIA_RETIRED_SOURCES", "root@TRAEFIK:/root/docker").split(",")))
 
 REPOS = [
     {"repo": "gdrive", "name": "Google Drive", "provider": "google-drive"},
@@ -68,6 +71,8 @@ def snapshot_freshness(snaps, now):
     newest = None
     for snap in snaps:
         source = snap.get("source") or {}
+        if f"{source.get('userName')}@{source.get('host')}:{source.get('path')}" in RETIRED_SOURCES:
+            continue
         key = (source.get("host"), source.get("userName"), source.get("path"))
         started = _parse_snapshot_time(snap.get("startTime"))
         if newest is None or started > newest:

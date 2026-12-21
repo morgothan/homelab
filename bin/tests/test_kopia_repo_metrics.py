@@ -117,6 +117,15 @@ class SnapshotFreshnessTests(_ModuleTestCase):
             "active": 3, "stale": 1, "errors": 3,
         })
 
+    def test_retired_source_is_ignored(self):
+        retired = self._snap("h1", "/gone", self.NOW_DT - timedelta(hours=95))
+        live = self._snap("h1", "/live", self.NOW_DT - timedelta(hours=1))
+        with mock.patch.object(self.mod, "RETIRED_SOURCES", {"nat@h1:/gone"}):
+            self.assertEqual(self.mod.snapshot_freshness([retired, live], self.NOW), {
+                "newest": (self.NOW_DT - timedelta(hours=1)).timestamp(),
+                "active": 1, "stale": 0, "errors": 0,
+            })
+
     def test_source_40_days_old_is_inactive(self):
         snaps = [self._snap("h1", "/old", self.NOW_DT - timedelta(days=40), 7)]
         self.assertEqual(self.mod.snapshot_freshness(snaps, self.NOW), {
