@@ -293,3 +293,6 @@ bin/.outline-api-key
 
 # isolated git worktrees
 /.worktrees/
+
+# HA 3D floor plan project (kept in its own private repo)
+ha-floorplan/
