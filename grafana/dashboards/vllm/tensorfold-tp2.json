@@ -1146,7 +1146,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "node_memory_MemAvailable_bytes{instance=~\"spark2?.hirschnet:9100\"}",
+          "expr": "node_memory_MemAvailable_bytes{instance=~\"spark2?[.].+:9100\"}",
           "legendFormat": "{{instance}}",
           "datasource": {
             "type": "prometheus",
@@ -1334,7 +1334,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "node_memory_MemAvailable_bytes{instance=~\"spark2?.hirschnet:9100\"}",
+          "expr": "node_memory_MemAvailable_bytes{instance=~\"spark2?[.].+:9100\"}",
           "legendFormat": "{{instance}}",
           "datasource": {
             "type": "prometheus",

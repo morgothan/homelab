@@ -1,0 +1,47 @@
+diff --git a/internal/worker/worker.go b/internal/worker/worker.go
+index fa8f534..9e3399f 100644
+--- a/internal/worker/worker.go
++++ b/internal/worker/worker.go
+@@ -5,6 +5,7 @@ import (
+ 	"log"
+ 	"slices"
+ 	"strconv"
++	"sync"
+ 	"time"
+ 
+ 	"github.com/henrywhitaker3/adguard-exporter/internal/adguard"
+@@ -14,6 +15,7 @@ import (
+ var (
+ 	initialised = []string{}
+ 	versions    = map[string]string{}
++	versionsMu  sync.Mutex
+ )
+ 
+ func Work(ctx context.Context, interval time.Duration, clients []*adguard.Client) {
+@@ -108,15 +110,19 @@ func collectStatus(ctx context.Context, client *adguard.Client) {
+ 		metrics.ScrapeErrors.WithLabelValues(client.Url()).Inc()
+ 		return
+ 	}
+-	// Persist the running version the first time
+-	if _, ok := versions[client.Url()]; !ok {
++	// Running is a single GaugeVec shared by every configured server. Reset()
++	// therefore wipes all servers' series, and because the cached version was
++	// never updated after an upgrade, every tick reset every series. Drop only
++	// the changed server's old label set and remember the new version instead.
++	versionsMu.Lock()
++	oldVersion, known := versions[client.Url()]
++	if !known || oldVersion != status.Version {
++		if known {
++			metrics.Running.DeleteLabelValues(client.Url(), oldVersion)
++		}
+ 		versions[client.Url()] = status.Version
+ 	}
+-
+-	// Check if the adguard version has changed
+-	if versions[client.Url()] != status.Version {
+-		metrics.Running.Reset()
+-	}
++	versionsMu.Unlock()
+ 
+ 	metrics.Running.WithLabelValues(client.Url(), status.Version).Set(float64(status.Running.Int()))
+ 	metrics.ProtectionEnabled.WithLabelValues(client.Url()).Set(float64(status.ProtectionEnabled.Int()))

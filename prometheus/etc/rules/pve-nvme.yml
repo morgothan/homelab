@@ -1,0 +1,60 @@
+groups:
+  - name: pve-nvme
+    rules:
+      - alert: PVENvmeCriticalWarning
+        expr: nvme_critical_warning{instance=~"prox[.].+:9100"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "pve NVMe reports a critical warning"
+          description: "nvme_critical_warning is {{ $value }} on pve. Inspect SMART/NVMe health on the host."
+
+      - alert: PVENvmeMediaErrors
+        expr: increase(nvme_media_errors_total{instance=~"prox[.].+:9100"}[15m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "pve NVMe media errors increased"
+          description: "nvme_media_errors_total increased by {{ $value }} over 15 minutes."
+
+      - alert: PVENvmeWearOrSpare
+        expr: |
+          (nvme_percentage_used_ratio{instance=~"prox[.].+:9100"} > 0.8)
+          or
+          (nvme_available_spare_ratio{instance=~"prox[.].+:9100"}
+           < nvme_available_spare_threshold_ratio{instance=~"prox[.].+:9100"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "pve NVMe wear or spare threshold crossed"
+          description: "Check nvme_percentage_used_ratio and available spare on pve."
+
+      - alert: PVENvmeUnsafeShutdown
+        expr: increase(nvme_unsafe_shutdowns_total{instance=~"prox[.].+:9100"}[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "pve NVMe unsafe shutdown count increased"
+          description: "nvme_unsafe_shutdowns_total increased by {{ $value }} over 15 minutes. Correlate with planned reboots or controller faults."
+
+      - alert: PVEUnexpectedReboot
+        expr: changes(node_boot_time_seconds{instance=~"prox[.].+:9100"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "pve boot time changed"
+          description: "pve rebooted within the last 10 minutes."
+
+      - alert: PVEHostExporterDown
+        expr: up{job="node",instance=~"prox[.].+:9100"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "pve node exporter is unavailable"
+          description: "Prometheus has been unable to scrape the pve node exporter for two minutes."
