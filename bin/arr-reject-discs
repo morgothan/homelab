@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""
+arr-reject-discs — Remove disc-image imports (.iso/.img/...) Plex can't play
+                   and send them back to Radarr/Sonarr to be re-acquired.
+
+Radarr/Sonarr treat .iso/.img as valid video and will import them. Releases
+named as discs are already blocked by the BR-DISK custom format (-10000 in
+every profile); this catches disguised ones (e.g. "...WEB-DL...BD-25").
+
+For each offending file: delete it, then mark its most recent grab as failed
+(blocklists the release + triggers a new search via "Redownload Failed").
+
+Reads API keys from jellyseerr/settings.json (same as seerr-arr-sync).
+
+Usage:
+  arr-reject-discs           # fix
+  arr-reject-discs --dry-run # report only
+"""
+
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+DRY_RUN = "--dry-run" in sys.argv
+BAD_EXT = (".iso", ".img", ".bin", ".vob", ".ifo")
+SETTINGS_FILE = Path(__file__).resolve().parent.parent / "jellyseerr" / "settings.json"
+
+
+def api(srv, path, method="GET", body=None):
+    req = urllib.request.Request(
+        f"http://{srv['hostname']}:{srv['port']}/api/v3/{path}",
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"X-Api-Key": srv["apiKey"], "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=120) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else None
+
+
+def reject(app, srv, label, file_path, file_endpoint, history_path, search_cmd):
+    print(f"[{app}] {label}: {file_path}", flush=True)
+    if DRY_RUN:
+        return
+    # ponytail: assumes the newest grab produced this file; fine unless a newer grab is queued
+    hist = api(srv, history_path)
+    hist = hist["records"] if isinstance(hist, dict) else hist  # sonarr /history is paged
+    grabs = [h for h in hist if h["eventType"] == "grabbed"]
+    api(srv, file_endpoint, "DELETE")
+    if grabs:
+        newest = max(grabs, key=lambda h: h["date"])
+        api(srv, f"history/failed/{newest['id']}", "POST")
+        print(f"  deleted, blocklisted '{newest['sourceTitle']}', re-search triggered", flush=True)
+    else:
+        api(srv, "command", "POST", search_cmd)
+        print("  deleted, no grab history to blocklist; search triggered", flush=True)
+
+
+def main():
+    cfg = json.loads(SETTINGS_FILE.read_text())
+
+    srv = cfg["radarr"][0]
+    for m in api(srv, "movie"):
+        mf = m.get("movieFile")
+        if mf and mf["relativePath"].lower().endswith(BAD_EXT):
+            reject("radarr", srv, m["title"], mf["relativePath"], f"moviefile/{mf['id']}",
+                   f"history/movie?movieId={m['id']}",
+                   {"name": "MoviesSearch", "movieIds": [m["id"]]})
+
+    srv = cfg["sonarr"][0]
+    for s in api(srv, "series"):
+        if not s.get("statistics", {}).get("episodeFileCount"):
+            continue
+        for ef in api(srv, f"episodefile?seriesId={s['id']}"):
+            if not ef["relativePath"].lower().endswith(BAD_EXT):
+                continue
+            eps = [e["id"] for e in api(srv, f"episode?episodeFileId={ef['id']}")]
+            reject("sonarr", srv, s["title"], ef["relativePath"], f"episodefile/{ef['id']}",
+                   f"history?episodeId={eps[0]}&pageSize=200" if eps else f"history/series?seriesId={s['id']}",
+                   {"name": "EpisodeSearch", "episodeIds": eps})
+
+
+if __name__ == "__main__":
+    main()
