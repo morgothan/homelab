@@ -1,0 +1,28 @@
+# TensorFold TP2 (DeepSeek V4.1 Flash) across spark1+spark2. Install on spark1 only:
+#   sudo cp tensorfold-tp2.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl disable --now sparkrun-deepseek && sudo systemctl enable tensorfold-tp2
+# serve.sh drives both ranks over ssh (rank 1 on spark2 first), so spark2 must be reachable.
+[Unit]
+Description=TensorFold TP2 v0.7.4 DeepSeek V4.1 Flash 1214 Mia 2.9bpw (rank 0 here, rank 1 on spark2)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+Conflicts=sparkrun-deepseek.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=nat
+WorkingDirectory=/home/nat/tf1214/lane
+# Both boxes may be booting at once: wait for the CX7 rail address and for spark2's docker over ssh.
+ExecStartPre=/bin/bash -c 'for i in $(seq 1 60); do ip -4 -o addr show dev enp1s0f0np0 | grep -q inet && ssh -o BatchMode=yes -o ConnectTimeout=5 -o ControlPath=none nat@spark2.${LOCAL} docker info >/dev/null 2>&1 && exit 0; sleep 10; done; exit 1'
+ExecStart=/home/nat/tf1214/lane/serve.sh start
+ExecStop=/home/nat/tf1214/lane/serve.sh stop
+TimeoutStartSec=30min
+TimeoutStopSec=2min
+# ponytail: restarts only a failed start; a crash after startup leaves the unit "active". Add a health timer if that bites.
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
