@@ -1,15 +1,28 @@
 # DeepSeek-V4.1-Flash-1214 on Mia's 2x DGX Spark recipe (LIVE since 2026-12-15)
 
 Upstream recipe: `MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks` (checkout `~/mia1214` on spark1, main @ `67f7fe4b` at cutover).
-**v1.4.2 since 2026-12-17** (`e3eaf5b`, patches 0001-0093; image `…-61b951c4bf15`): content-keyed image rows in the prompt
+**v1.6.1 since 2026-12-23** (`1035d44`, patches 0001-0135; image `…-84df67098562`, 25.1 GB; ~73 min downtime, first multi-stage
+Docker build from cold cache): forced tool grammar `$ref`/`$defs` (0123), `tool_choice:none` strips DSML (0124), CUDA graph capture
+survives a failed capture (0134-0135), session-restore crash fix (0119). All new knobs opt-in and left off. Do NOT use
+`VISION_ON_WORKER=auto`: spark2 idles >1 GiB freer, so auto moves vision there (the 12-15 memguard-floor setup). After it: smoke 5/5,
+gates only `drafted_equals_serial`, fleet-doctor PASS, worst serving point 4.34 (rank 0) / 6.03 GiB (rank 1), idle ~5.2 / 6.4 GiB.
+Rollback: `git checkout v1.5.2` + restart (image `…-d8a2bd6625aa` kept on both nodes); `git switch main` before the next update.
+Previously **v1.5.2 since 2026-12-20** (`f8a3630`, patches 0001-0118; image `…-d8a2bd6625aa`; ~41 min downtime): engine memory reclaim defaults
+(`ENGINE_NCCL_TRIM`, `ENGINE_MALLOC_TUNING`, `ARENA=pack`, `EX_STACKS`, `STREAM_LAZY`, all active on both ranks), RoCE extended verbs (0111),
+tool-call/DSML and image-cache fixes. After it: smoke 5/5, vision_order 22/22, fleet-doctor PASS, 195K needle correct cold and cached,
+gates only `drafted_equals_serial` (expected), worst serving point 4.60 (rank 0) / 5.81 GiB (rank 1), idle ~5.4 / 6.7 GiB.
+`MAX_TOKENS` now defaults to 262144 (was 32768) and we do not override it. `/health` still reports version 1.4.2: that is TensorFold's
+API version, not the recipe's. Watch upstream issue #295 (open): lost RoCE send -> `PeerFailed` on 457K+ token prompts, seen on v1.5.0+;
+untested idea if it hits us: `ROCE_EXT_VERBS=0` in `local.sh` + restart.
+Previously **v1.4.2 since 2026-12-17** (`e3eaf5b`, patches 0001-0093; image `…-61b951c4bf15`): content-keyed image rows in the prompt
 cache (0088), image-aware prefill pieces + opt-in `SESSION_MARKS` (0090-0092, we keep the default 0), Codex hardening (0093).
 After it: smoke 5/5, gates only `drafted_equals_serial` (expected), rank 0 worst serving point 4.37 GiB, idle ~5 GiB free/node.
-Rollback: `git checkout 3f1096c` + restart (image `…-a602cf1f5f27` kept).
+Older images (v1.4.2 and before) are gone from both nodes, so going back past v1.5.2 means a rebuild with `prepare.sh`.
 Previously **v1.4.1 since 2026-12-16** (`3f1096c`, patches 0001-0087; image `…-a602cf1f5f27`): adaptive prefill pieces + SSE pacer (0077-0078),
 concurrency race and host-cache leak fixes (0079-0080), RoCE boot barrier (0083-0084). After it: smoke 5/5, 2x160K needles 2/2,
 burst 135 s (was 119: smaller prefill pieces while another stream is active), cached re-ask 2.8 s, lowest MemAvailable
 4.19 / 4.50 GiB, rank 0 worst serving point 4.25 GiB. spark-attic support is in but inactive (not installed; we already
-shrank the display reservation). Rollback: `git checkout 67f7fe4b` and restart (the old image `…-9138fe74f19f` is kept).
+shrank the display reservation).
 It builds `ashhart/TensorFold` @ `TF_REF` plus the recipe's patches into a Docker image (`tensorfold-dsv41:dsv41-mul1-tp2-<hash>`),
 synced to spark2. Replaces the bertholomus-fork v0.7.4 kit lanes (`../v1214/`, `../v073/`), which are kept as rollback.
 
@@ -44,9 +57,10 @@ tail ~/.cache/dsv41-tensorfold/logs/memguard.log
 
 ## Update (the news probe flags new commits on Mia's main)
 ```bash
-cd ~/mia1214 && git fetch && git log --oneline HEAD..origin/main   # read CHANGELOG.md too
-git pull --ff-only
-sudo systemctl stop dsv41-mia && ./scripts/prepare.sh              # image rebuild only if patches/Dockerfile changed (~25 min)
+cd ~/mia1214 && git fetch --tags && git log --oneline HEAD..origin/main   # read CHANGELOG.md too, and diff scripts/config.sh for new defaults
+sudo systemctl stop dsv41-mia              # stop BEFORE building: too little free memory beside the model
+git merge --ff-only <tag>                  # e.g. v1.5.2; pins what you reviewed
+./scripts/prepare.sh                       # run in tmux; needed by hand (the unit sets PREPARE=0); wait for "Preparation complete!"
 sudo systemctl start dsv41-mia                                      # then smoke.py + gates.py --model deepseek-v4.1-flash
 ```
 If a new default would change our deviations above, `local.sh` wins; re-check memory after big changes
