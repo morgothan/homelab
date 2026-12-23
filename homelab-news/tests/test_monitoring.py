@@ -138,6 +138,28 @@ def _ssh_run(outputs):
     return run
 
 
+class KopiaCollectorTests(unittest.TestCase):
+    def test_retired_source_is_skipped(self):
+        from datetime import timedelta, timezone
+
+        old = (datetime.now(timezone.utc) - timedelta(hours=40)).isoformat()
+        client = MagicMock()
+        client.get = AsyncMock(return_value=_response({"sources": [
+            {"source": {"userName": "root", "host": "A", "path": "/gone"}, "lastSnapshot": {"startTime": old}},
+            {"source": {"userName": "root", "host": "A", "path": "/live"}, "lastSnapshot": {"startTime": old}},
+        ]}))
+        cm = MagicMock()
+        cm.__aenter__.return_value = client
+        cm.__aexit__ = AsyncMock(return_value=False)
+        with (
+            patch.object(monitoring.httpx, "AsyncClient", return_value=cm),
+            patch.object(config, "KOPIA_PASS", "x"),
+            patch.object(config, "KOPIA_RETIRED_SOURCES", {"root@A:/gone"}),
+        ):
+            result = asyncio.run(monitoring.check_kopia())
+        self.assertEqual(result["alerts"], ["BACKUP WARNING: root@A:/live: no backup in 40h"])
+
+
 class OomCollectorTests(unittest.TestCase):
     HOST1 = "monitor@compute-a.example.invalid"
     HOST2 = "monitor@compute-b.example.invalid"

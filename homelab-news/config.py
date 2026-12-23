@@ -50,6 +50,8 @@ NODE_EXPORTER_INSTANCE = os.getenv("NODE_EXPORTER_INSTANCE", "")
 KOPIA_URL = os.getenv("KOPIA_URL", "https://kopia-webui:5151")
 KOPIA_USER = os.getenv("KOPIA_USER", "admin")
 KOPIA_PASS = os.getenv("KOPIA_PASS", "")
+# Sources dropped on purpose; skipped until they age past check_kopia's 30-day active window.
+KOPIA_RETIRED_SOURCES = set(filter(None, os.getenv("KOPIA_RETIRED_SOURCES", "root@TRAEFIK:/root/docker").split(",")))
 BESZEL_URL = os.getenv("BESZEL_URL", "")
 BESZEL_EMAIL = os.getenv("BESZEL_EMAIL", "")
 BESZEL_PASS = os.getenv("BESZEL_PASS", "")

@@ -343,7 +343,7 @@ async def check_kopia() -> dict:
     - alerts: sources with missed backups (> 36h since last snapshot) or errors
     - info: brief summary of all active sources
     """
-    from config import KOPIA_PASS, KOPIA_URL, KOPIA_USER
+    from config import KOPIA_PASS, KOPIA_RETIRED_SOURCES, KOPIA_URL, KOPIA_USER
 
     out: dict = {"alerts": [], "info": []}
 
@@ -376,6 +376,8 @@ async def check_kopia() -> dict:
             src  = src_entry.get("source", {})
             last = src_entry.get("lastSnapshot")
             label = f"{src.get('userName','?')}@{src.get('host','?')}:{src.get('path','?')}"
+            if label in KOPIA_RETIRED_SOURCES:
+                continue
 
             if not last:
                 continue
