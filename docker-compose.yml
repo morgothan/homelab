@@ -574,7 +574,7 @@ services:
 # One-way configuration sync from primary DNS to the independent secondary.
 # DHCP is intentionally excluded; UniFi remains the DHCP authority.
   adguardhome-sync:
-    image: ghcr.io/bakito/adguardhome-sync:v0.10.3
+    image: ghcr.io/bakito/adguardhome-sync:v0.10.4
     container_name: adguardhome-sync
     restart: unless-stopped
     logging: *logging
@@ -599,7 +599,7 @@ services:
 # Same, kids pair: dns.kids → kids secondary (CT112). Neither kids instance has web auth.
 # Host rebuild/backup for all four DNS hosts lives in ansible/dns.yml + dns-backup.yml.
   adguardhome-sync-kids:
-    image: ghcr.io/bakito/adguardhome-sync:v0.10.3
+    image: ghcr.io/bakito/adguardhome-sync:v0.10.4
     container_name: adguardhome-sync-kids
     restart: unless-stopped
     logging: *logging
@@ -840,7 +840,7 @@ services:
 # Web UI for NUT UPS monitoring and status
   peanut:
     container_name: peanut
-    image: brandawg93/peanut:6.2.0
+    image: brandawg93/peanut:6.3.0
     restart: unless-stopped
     logging: *logging
     depends_on:
