@@ -381,6 +381,32 @@ class StartTests(OnDemandTestCase):
         self.assertEqual(investigate.await_args.kwargs["correlations"], [])
         self.assertEqual(investigate.await_args.kwargs["article"], snapshot)
 
+    def test_retired_live_id_schedules_with_remembered_issue_evidence(self):
+        snapshot = {"headline": "Retired Resolver Story",
+                    "blurb": "A resolver agent crashed before the rebuild.",
+                    "section": "Public Works"}
+        article_snapshots.remember([{
+            "date": DATE,
+            "live": True,
+            "lead": {**snapshot, "article_id": investigations.article_fingerprint(snapshot)},
+            "sections": [],
+        }], {DATE: {"docker_issues": [], "loki_issues": [ISSUE]}})
+        article_id = investigations.article_fingerprint(snapshot)
+
+        with patch.object(reader_on_demand, "investigate_story",
+                          AsyncMock(return_value=REPORT)) as investigate:
+            with TestClient(_app()) as client:
+                response = self._start(client, article_id=article_id)
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(self._poll(client, article_id=article_id).json()["status"],
+                                 "complete")
+
+        issues = investigate.await_args.kwargs["issues"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["source"], ISSUE["source"])
+        self.assertEqual(issues[0]["message"], ISSUE["message"])
+        self.assertEqual(issues[0]["count"], ISSUE["count"])
+
     def test_snapshot_for_another_date_is_stale(self):
         snapshot = {"headline": "Yesterday Resolver Story",
                     "blurb": "Observed a day earlier.",
@@ -394,19 +420,20 @@ class StartTests(OnDemandTestCase):
         self.assertEqual(response.json()["status"], "stale")
         self.assertEqual(self.jobs, {})
 
-    def test_events_retain_the_newest_first_slice(self):
-        count = reader_on_demand.MAX_EVENTS + 1
+    def test_events_keep_older_events_beyond_a_thousand_newer_ones(self):
         _write_json(self.events_path, [
             {"event_id": f"n-{index}", "observed_at": f"{DATE}T12:00:00+00:00"}
-            for index in range(count)
+            for index in range(1001)
+        ] + [
+            {"event_id": "old-relevant", "observed_at": f"{DATE}T06:00:00+00:00"},
         ])
 
         events = reader_on_demand._events_for(DATE)
 
-        self.assertEqual(len(events), reader_on_demand.MAX_EVENTS)
-        self.assertEqual(events[0]["event_id"], "n-0")
-        self.assertEqual(events[-1]["event_id"], f"n-{reader_on_demand.MAX_EVENTS - 1}")
-        self.assertNotIn(f"n-{reader_on_demand.MAX_EVENTS}", [e["event_id"] for e in events])
+        ids = [event["event_id"] for event in events]
+        self.assertEqual(len(events), 1002)
+        self.assertEqual(ids[0], "n-0")
+        self.assertIn("old-relevant", ids)
 
     def test_story_only_eligibility_builds_evidence_from_article_text(self):
         self._write_archive(issues=[])

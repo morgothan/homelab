@@ -47,11 +47,12 @@ def _feed(editions):
     return {"generated_at": "2026-11-27T12:00:00+00:00", "editions": editions}
 
 
-def _today(date_str, headline, built_at=None):
+def _today(date_str, headline, built_at=None, issues=None):
     return {
         "built_at": built_at or f"{date_str}T12:00:00+00:00",
         "generation_status": "ok",
         "newspaper": [_article(headline)],
+        "loki_issues": issues or [],
         "investigations": [],
     }
 
@@ -175,6 +176,19 @@ class FeedTests(ReaderApiTestCase):
         self.assertEqual(entries[live_id]["date"], "2026-11-28")
         self.assertEqual(entries[live_id]["headline"], "Live Edition")
 
+    def test_feed_records_issue_evidence_for_the_live_edition(self):
+        _write_json(self.today_path, _today("2026-11-28", "Live Issue Edition", issues=[
+            {"source": "unifi-poller", "level": "error", "count": 12,
+             "message": "Failed to collect events"}]))
+
+        self.client.get("/api/reader/feed")
+
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            issues = json.load(handle)["issues"]["2026-11-28"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["source"], "unifi-poller")
+        self.assertEqual(issues[0]["count"], 12)
+
     def test_cursor_page_records_the_live_edition_it_serves(self):
         self._write_feed([_edition("2026-11-26", ["Archive Twenty Six"])])
         _write_json(self.today_path, _today("2026-11-27", "Live Cursor Edition"))
@@ -198,6 +212,17 @@ class FeedTests(ReaderApiTestCase):
         live_id = investigations.article_fingerprint(
             {"headline": "Live Fallback Edition", "blurb": ""})
         self.assertEqual(entries[live_id]["date"], "2026-11-28")
+
+    def test_archive_day_live_fallback_records_issue_evidence(self):
+        _write_json(self.today_path, _today("2026-11-28", "Live Fallback Edition", issues=[
+            {"source": "unifi-poller", "level": "error", "count": 12,
+             "message": "Failed to collect events"}]))
+
+        self.client.get("/api/reader/archive/2026-11-28")
+
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            issues = json.load(handle)["issues"]["2026-11-28"]
+        self.assertEqual(issues[0]["source"], "unifi-poller")
 
     def test_live_edition_uses_eastern_date_for_evening_build(self):
         # 00:07 UTC on Nov 28 is still the evening of Nov 27 in Eastern time.

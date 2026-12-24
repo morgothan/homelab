@@ -130,6 +130,63 @@ class RememberTests(ArticleSnapshotsTestCase):
         )
 
 
+    def test_remember_records_bounded_issue_rows_for_live_edition_dates(self):
+        article = _projected(_article("Issue Story"))
+        record = {
+            "docker_issues": [
+                {"source": "unifi-poller", "level": "error", "count": 12,
+                 "message": "Failed to collect events", "first_seen": "t1", "last_seen": "t2",
+                 "extra": "dropped"},
+            ],
+            "loki_issues": [
+                {"source": "resolver", "level": "warn", "count": 2, "message": "slow"},
+            ],
+        }
+
+        article_snapshots.remember([_edition("2026-11-27", lead=article)],
+                                   {"2026-11-27": record})
+
+        stored = self._stored()["issues"]["2026-11-27"]
+        self.assertEqual(len(stored), 2)
+        self.assertEqual(stored[0]["source"], "unifi-poller")
+        self.assertEqual(stored[0]["level"], "error")
+        self.assertEqual(stored[0]["first_seen"], "t1")
+        self.assertNotIn("extra", stored[0])
+        self.assertEqual(stored[1]["source"], "resolver")
+
+    def test_remember_keeps_the_first_issue_capture_for_a_date(self):
+        article = _projected(_article("Issue Story"))
+        edition = _edition("2026-11-27", lead=article)
+        article_snapshots.remember([edition], {"2026-11-27": {
+            "docker_issues": [{"source": "first", "level": "error", "count": 1, "message": "one"}]}})
+        article_snapshots.remember([edition], {"2026-11-27": {
+            "docker_issues": [{"source": "second", "level": "error", "count": 1, "message": "two"}]}})
+
+        stored = self._stored()["issues"]["2026-11-27"]
+        self.assertEqual([row["source"] for row in stored], ["first"])
+
+    def test_remember_caps_issue_rows_and_dates(self):
+        for index in range(article_snapshots.MAX_ISSUE_DATES + 2):
+            date = f"2026-{index // 28 + 1:02d}-{index % 28 + 1:02d}"
+            article = _projected(_article(f"Issue Story {index}"))
+            rows = [{"source": f"svc-{row}", "level": "error", "count": 1, "message": "m"}
+                    for row in range(article_snapshots.MAX_ISSUES_PER_DATE + 3)]
+            article_snapshots.remember([_edition(date, lead=article)],
+                                       {date: {"docker_issues": rows}})
+
+        stored = self._stored()["issues"]
+        self.assertEqual(len(stored), article_snapshots.MAX_ISSUE_DATES)
+        self.assertNotIn("2026-01-01", stored)
+        newest_date = f"2026-{article_snapshots.MAX_ISSUE_DATES // 28 + 1:02d}-" \
+                      f"{(article_snapshots.MAX_ISSUE_DATES + 1) % 28 + 1:02d}"
+        self.assertIn(newest_date, stored)
+        newest_rows = stored[newest_date]
+        self.assertEqual(len(newest_rows), article_snapshots.MAX_ISSUES_PER_DATE)
+        self.assertEqual(newest_rows[0]["source"], "svc-0")
+        self.assertNotIn(f"svc-{article_snapshots.MAX_ISSUES_PER_DATE}",
+                         [row["source"] for row in newest_rows])
+
+
 class FindTests(ArticleSnapshotsTestCase):
     def test_find_returns_story_copy_for_a_matching_date(self):
         article = _projected(_article("Found Story", "Found blurb", "Public Works"))
@@ -162,3 +219,25 @@ class FindTests(ArticleSnapshotsTestCase):
 
     def test_find_returns_none_for_an_unknown_id(self):
         self.assertIsNone(article_snapshots.find("0" * 20, "2026-11-27"))
+
+    def test_find_issues_returns_remembered_rows_for_the_story_date(self):
+        article = _projected(_article("Issue Story"))
+        article_snapshots.remember(
+            [_edition("2026-11-27", lead=article)],
+            {"2026-11-27": {"loki_issues": [
+                {"source": "resolver", "level": "error", "count": 3, "message": "failed"}]}})
+
+        issues = article_snapshots.find_issues(article["article_id"], "2026-11-27")
+
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["message"], "failed")
+
+    def test_find_issues_returns_empty_for_unknown_or_mismatched_story(self):
+        article = _projected(_article("Issue Story"))
+        article_snapshots.remember(
+            [_edition("2026-11-27", lead=article)],
+            {"2026-11-27": {"loki_issues": [
+                {"source": "resolver", "level": "error", "count": 3, "message": "failed"}]}})
+
+        self.assertEqual(article_snapshots.find_issues("0" * 20, "2026-11-27"), [])
+        self.assertEqual(article_snapshots.find_issues(article["article_id"], "2026-11-26"), [])

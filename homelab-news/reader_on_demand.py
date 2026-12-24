@@ -38,7 +38,6 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reader")
 
 MAX_ACTIVE = 4
-MAX_EVENTS = 1000
 MAX_JOBS = 64
 FAILED_REASON = "The investigation desk could not produce a report."
 STALE_REASON = ("This story is no longer in the current edition. "
@@ -69,9 +68,9 @@ def _story(article: dict) -> dict[str, str]:
 
 
 def _record_issues(record: dict) -> list[dict]:
-    """Combine the record's docker and Loki evidence, dropping malformed rows."""
+    """Combine the record's docker, Loki, and snapshot evidence, dropping malformed rows."""
     issues = []
-    for field in ("docker_issues", "loki_issues"):
+    for field in ("docker_issues", "loki_issues", "issues"):
         rows = record.get(field) or []
         if isinstance(rows, list):
             issues.extend(row for row in rows if isinstance(row, dict))
@@ -83,7 +82,7 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
 
     Live documents come first because they may be newer than the archived copy of
     the same date; the archive file covers older editions. A retired live id falls
-    back to its snapshot with an empty record: story-only evidence, no edition copy.
+    back to its snapshot and the bounded issue rows captured with it.
     """
     paths = (TODAY_FILE, ROLLING_FILE, os.path.join(ARCHIVE_DIR, f"{date}.json"))
     for path in paths:
@@ -98,13 +97,16 @@ def find_article(article_id: str, date: str) -> tuple[dict, dict] | tuple[None, 
                 return article, record
     snapshot = article_snapshots.find(article_id, date)
     if snapshot is not None:
-        return snapshot, {}
+        return snapshot, {"issues": article_snapshots.find_issues(article_id, date)}
     return None, None
 
 
 def _events_for(date: str) -> list[dict]:
-    """Return the newest ledger events observed on DATE's Eastern calendar day."""
-    # The ledger is newest-first, so the first MAX_EVENTS entries are the newest.
+    """Return all ledger events observed on DATE's Eastern calendar day.
+
+    ``build_evidence`` relevance-ranks the day and caps the packet at 40 events;
+    truncating the ledger first dropped older story-relevant events on busy days.
+    """
     ledger = redact_data(newsroom_db.events_all())
     events = []
     for event in ledger:
@@ -124,7 +126,7 @@ def _events_for(date: str) -> list[dict]:
             moment = moment.replace(tzinfo=timezone.utc)
         if moment.astimezone(ET).strftime("%Y-%m-%d") == date:
             events.append(event)
-    return events[:MAX_EVENTS]
+    return events
 
 
 def _cached_report(article_id: str, incident: str | None) -> dict | None:

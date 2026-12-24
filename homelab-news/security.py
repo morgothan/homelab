@@ -86,6 +86,9 @@ NOISE = re.compile(
     # (~every 2h) or a transient controller poll fails; it re-authenticates,
     # waits 500ms, retries, and succeeds. Persistent failures log [ERROR] lines.
     r'|\[INFO\] Re-authenticating to UniFi Controller .*\(poll error: .*\)'
+    # unpoller prints its HTTP client config at startup; the timeout setting is
+    # not a failure. Real controller failures still log [ERROR] lines.
+    r'|\[INFO\]\s+=> URL: \S+ \(verify SSL: \w+, timeout: [^)]+\)'
     # Jellyfin logs the full ffmpeg command at INFO level.  The literal
     # "-loglevel error" is an ffmpeg argument, not the severity of this line.
     r'|\[INF\].*\b(?:ffmpeg|ffprobe)\b.*-loglevel error\b',

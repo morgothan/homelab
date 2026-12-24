@@ -142,7 +142,7 @@ def current_edition():
             edition = project_edition(record)
             edition["date"] = record_date(record)
             edition["live"] = True
-            article_snapshots.remember([edition])
+            article_snapshots.remember([edition], {edition["date"]: record})
     return JSONResponse(
         {"edition": edition, "built_at": built_at, "refresh_interval": REFRESH_INTERVAL},
         headers=cache_headers(None),

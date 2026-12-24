@@ -436,6 +436,14 @@ class JellyfinLogNoiseTests(unittest.TestCase):
         issues, _ = _collect_issues("unifi-poller", [message])
         self.assertEqual(issues, [])
 
+    def test_unpoller_startup_url_timeout_config_is_noise(self):
+        message = (
+            "2026/12/24 11:58:26 [INFO]    => URL: https://controller.example.test "
+            "(verify SSL: false, timeout: 1m0s)"
+        )
+        issues, _ = _collect_issues("unifi-poller", [message])
+        self.assertEqual(issues, [])
+
     def test_unpoller_real_error_remains_alertable(self):
         message = (
             "2026/12/10 21:28:27 [ERROR] Failed to collect events from controller "

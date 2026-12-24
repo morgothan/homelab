@@ -218,6 +218,23 @@ class CurrentTests(ReaderOpsTestCase):
         self.assertEqual(entries[article_id]["date"], "2026-11-27")
         self.assertEqual(entries[article_id]["section"], "Weather")
 
+    def test_current_records_issue_evidence_for_the_rolling_edition(self):
+        _write_json(self.paths["ROLLING_FILE"], {
+            "built_at": "2026-11-27T12:00:00+00:00",
+            "generation_status": "ok",
+            "newspaper": [{"headline": "Rolling Snapshot Story",
+                           "blurb": "Rolling blurb", "section": "Weather"}],
+            "loki_issues": [{"source": "resolver", "level": "error", "count": 3,
+                             "message": "failed"}],
+        })
+
+        self.client.get("/api/reader/current")
+
+        with open(self.snapshots_path, encoding="utf-8") as handle:
+            issues = json.load(handle)["issues"]["2026-11-27"]
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["source"], "resolver")
+
     def test_current_uses_eastern_date_for_evening_build(self):
         # 00:07 UTC on Nov 28 is still the evening of Nov 27 in Eastern time.
         _write_json(self.paths["ROLLING_FILE"], {

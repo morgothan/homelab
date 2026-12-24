@@ -79,33 +79,34 @@ def _editions() -> list[dict]:
     return editions
 
 
-def _live_edition() -> dict | None:
-    """Project the live today document, or None when no edition is present."""
+def _live_edition() -> tuple[dict, dict] | tuple[None, None]:
+    """Project the live today document and its source record, or (None, None)."""
     record = load_redacted(TODAY_FILE)
     if not isinstance(record, dict):
-        return None
+        return None, None
     newspaper = record.get("newspaper")
     if not isinstance(newspaper, list) or not newspaper:
-        return None
+        return None, None
     edition = project_edition(record)
     edition["date"] = record_date(record)
     edition["live"] = True
-    return edition
+    return edition, record
 
 
-def _feed_stream() -> list[dict]:
+def _feed_stream() -> tuple[list[dict], dict | None]:
     """Return live and archived editions as one deduplicated newest-first stream.
 
     The live projection replaces an archived copy of the same date. It stays in
     the stream for cursor pages too, so a stale live date cannot be skipped.
+    Returns the stream and the live source record, when a live edition exists.
     """
     editions = _editions()
-    live = _live_edition()
+    live, record = _live_edition()
     if live is None:
-        return editions
+        return editions, None
     stream = [live] + [edition for edition in editions if edition["date"] != live["date"]]
     stream.sort(key=lambda edition: edition["date"], reverse=True)
-    return stream
+    return stream, record
 
 
 def _article_count(edition: dict) -> int:
@@ -144,7 +145,7 @@ def feed(before: str | None = None, limit: int = 8):
     limit = clamp(limit, 1, FEED_LIMIT_MAX)
     if before is not None and not valid_date(before):
         raise HTTPException(status_code=400, detail="before must be YYYY-MM-DD")
-    stream = _feed_stream()
+    stream, live_record = _feed_stream()
     if before is None:
         pool = stream
     else:
@@ -152,7 +153,12 @@ def feed(before: str | None = None, limit: int = 8):
         # previous page's oldest date minus one day tiles every date without gaps.
         pool = [edition for edition in stream if edition["date"] <= before]
     page = pool[:limit]
-    article_snapshots.remember(page)
+    records_by_date = {}
+    if live_record is not None:
+        live = next((edition for edition in page if edition.get("live") is True), None)
+        if live is not None:
+            records_by_date[live["date"]] = live_record
+    article_snapshots.remember(page, records_by_date)
     if not page:
         next_before = None
     else:
@@ -200,9 +206,9 @@ def archive_day(date: str):
     for edition in _editions():
         if edition["date"] == date:
             return JSONResponse(edition, headers=cache_headers(3600))
-    live = _live_edition()
+    live, record = _live_edition()
     if live is not None and live["date"] == date:
-        article_snapshots.remember([live])
+        article_snapshots.remember([live], {date: record})
         return JSONResponse({**live, "live": True}, headers=cache_headers(None))
     raise HTTPException(status_code=404, detail="edition not found")
 

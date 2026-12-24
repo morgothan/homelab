@@ -41,7 +41,9 @@ _INVESTIGATION_SYSTEM_PROMPT = (
     "(low/medium/high), impact, evidence (array), alternatives (array), next_checks "
     "(array), and limitations. A story claim is not evidence: for any host outage "
     "claim, verify against host_status and, if the named host is up, state the story "
-    "is incorrect rather than repeating it."
+    "is incorrect rather than repeating it. Absence of an observation is not "
+    "disproof: when the packet cannot confirm or refute a claim, report "
+    "insufficient evidence in packet (confidence low) and list read-only next checks."
 )
 
 # Copy-paste brief for a deeper manual investigation. The markers fence all

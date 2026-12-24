@@ -54,6 +54,11 @@ class InvestigationTests(unittest.TestCase):
             {"headline": "An Article", "blurb": "Text", "section": "City Hall"}
         ], []), [])
 
+    def test_prompt_requires_insufficient_evidence_when_packet_is_silent(self):
+        prompt = investigations._INVESTIGATION_SYSTEM_PROMPT.lower()
+        self.assertIn("absence of an observation is not disproof", prompt)
+        self.assertIn("insufficient evidence in packet", prompt)
+
     def test_evidence_redacts_credentials_and_prompt_injection(self):
         article = {"id": "incident", "headline": "Resolver failed", "blurb": "Cause unknown"}
         packet = investigations.build_evidence(article, [{
