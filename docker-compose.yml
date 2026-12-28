@@ -619,7 +619,7 @@ services:
 ########## Tdarr Exporter
 # Exports Tdarr media transcoding metrics to Prometheus
   tdarr-exporter:
-    image: homeylab/tdarr-exporter:3.1.0
+    image: homeylab/tdarr-exporter:3.1.1
     container_name: tdarr-exporter
     restart: unless-stopped
     logging: *logging
@@ -840,7 +840,7 @@ services:
 # Web UI for NUT UPS monitoring and status
   peanut:
     container_name: peanut
-    image: brandawg93/peanut:6.3.0
+    image: brandawg93/peanut:6.4.0
     restart: unless-stopped
     logging: *logging
     depends_on:
