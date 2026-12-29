@@ -840,7 +840,7 @@ services:
 # Web UI for NUT UPS monitoring and status
   peanut:
     container_name: peanut
-    image: brandawg93/peanut:6.4.0
+    image: brandawg93/peanut:6.5.0
     restart: unless-stopped
     logging: *logging
     depends_on:
@@ -960,7 +960,7 @@ services:
 ########## Beszel Agent
 # Monitoring agent — reports host and container metrics to the Beszel hub
   beszel-agent:
-    image: henrygd/beszel-agent:0.21.2
+    image: henrygd/beszel-agent:0.22.0
     container_name: "beszel-agent"
     restart: unless-stopped
     logging: *logging
@@ -1172,7 +1172,7 @@ services:
 ########## Homelab Monitor
 # Plain-text status page — container health, image updates, Docker + syslog analysis
   lab-monitor-docker-api:
-    image: haproxy:3.5.1-alpine
+    image: haproxy:3.5.2-alpine
     container_name: lab-monitor-docker-api
     restart: unless-stopped
     user: "65534:996"
