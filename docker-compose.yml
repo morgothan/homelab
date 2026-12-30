@@ -698,7 +698,7 @@ services:
 ########## Redis Exporter
 # Exports Redis metrics to Prometheus
   redis-exporter:
-    image: oliver006/redis_exporter:v1.100.0
+    image: oliver006/redis_exporter:v1.101.1
     container_name: redis-exporter
     depends_on:
       - redis
@@ -787,7 +787,7 @@ services:
     restart: unless-stopped
     logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "pgrep upsd || exit 1"]
+      test: ["CMD-SHELL", "upsc eaton ups.status >/dev/null 2>&1"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -814,7 +814,7 @@ services:
     restart: unless-stopped
     logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "wget -S --spider http://localhost:9995/ 2>&1 | grep -q HTTP || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- 'http://localhost:9995/nut?target=nut:3493' >/dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
