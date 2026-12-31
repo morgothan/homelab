@@ -138,6 +138,32 @@ def _ssh_run(outputs):
     return run
 
 
+class UpsCollectorTests(unittest.TestCase):
+    def test_missing_ups_metrics_raise_telemetry_alert(self):
+        async def no_data(_client, _statement):
+            return []
+
+        with patch.object(monitoring, "_prom_query", no_data):
+            alerts, info = asyncio.run(monitoring._check_ups(MagicMock()))
+        self.assertEqual(info, [])
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("UPS TELEMETRY UNAVAILABLE", alerts[0])
+
+    def test_live_ups_metrics_report_status(self):
+        async def query(_client, statement):
+            values = {
+                "nut_battery_charge": "1",
+                "nut_battery_runtime_seconds": "1500",
+                "nut_load": "0.5",
+            }
+            return [{"metric": {"ups": "eaton"}, "value": ["0", values.get(statement, "0")]}]
+
+        with patch.object(monitoring, "_prom_query", query):
+            alerts, info = asyncio.run(monitoring._check_ups(MagicMock()))
+        self.assertEqual(alerts, [])
+        self.assertEqual(info, ["UPS (eaton): battery 100%, runtime 25m, load 50%"])
+
+
 class KopiaCollectorTests(unittest.TestCase):
     def test_retired_source_is_skipped(self):
         from datetime import timedelta, timezone

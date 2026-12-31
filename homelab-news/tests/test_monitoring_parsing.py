@@ -7,7 +7,7 @@ import sys
 import time
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
@@ -84,6 +84,9 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
         factory = lambda **kw: real(transport=httpx.MockTransport(handler), **kw)  # noqa: E731
         return patch.object(monitoring.httpx, "AsyncClient", factory)
 
+    def _without_ups(self):
+        return patch.object(monitoring, "_check_ups", AsyncMock(return_value=([], [])))
+
     async def test_alert_and_info_split(self):
         soon = time.time() + 3 * 86400
         later = time.time() + 10 * 86400
@@ -142,9 +145,12 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
             out = await monitoring.check_prometheus()
         self.assertEqual(out["alerts"], ["UPS LOW BATTERY: u at 90%, 10m remaining"])
 
-    async def test_failed_queries_yield_empty_result(self):
+    async def test_failed_queries_yield_ups_telemetry_alert(self):
         with self.run_check({}, fail=("",)):
-            self.assertEqual(await monitoring.check_prometheus(), {"alerts": [], "info": []})
+            out = await monitoring.check_prometheus()
+        self.assertEqual(out["info"], [])
+        self.assertEqual(len(out["alerts"]), 1)
+        self.assertIn("UPS TELEMETRY UNAVAILABLE", out["alerts"][0])
 
     async def test_sub_check_exception_is_logged_not_fatal(self):
         data = {"sonarr_queue_count": [_vec(1)], "sonarr_queue_error": [_vec(0)],
@@ -182,7 +188,7 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
             "kopia_repo_stale_sources": [km(0, "rsync-main", "rsync.net main")],
             "kopia_repo_snapshot_errors": [km(0, "rsync-main", "rsync.net main")],
         }
-        with self.run_check(data):
+        with self.run_check(data), self._without_ups():
             out = await monitoring.check_prometheus()
         self.assertEqual(out["alerts"], [])
         self.assertEqual(out["info"], [
@@ -213,7 +219,7 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
         ]
         for used, pct, expected in cases:
             with self.subTest(pct=pct):
-                with self.run_check(data_for(used)):
+                with self.run_check(data_for(used)), self._without_ups():
                     out = await monitoring.check_prometheus()
                 if expected is None:
                     self.assertEqual(out["alerts"], [])
@@ -228,7 +234,7 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
                 _vec(0, repo="rsync-main", name="rsync.net main"),
             ],
         }
-        with self.run_check(data):
+        with self.run_check(data), self._without_ups():
             out = await monitoring.check_prometheus()
         self.assertEqual(out["alerts"],
                          ["BACKUP REPO WARNING: rsync.net main status check failed"])
@@ -249,7 +255,7 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
                 _vec(2203318222848, repo="gdrive", name="Google Drive"),
             ],
         }
-        with self.run_check(data):
+        with self.run_check(data), self._without_ups():
             out = await monitoring.check_prometheus()
         self.assertEqual(out["alerts"],
                          ["BACKUP REPO WARNING: repo status not collected for 5h"])
@@ -268,7 +274,7 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
             "kopia_repo_stale_sources": [_vec(2, repo="rsync-main", name="rsync.net main")],
             "kopia_repo_snapshot_errors": [_vec(3, repo="rsync-main", name="rsync.net main")],
         }
-        with self.run_check(data):
+        with self.run_check(data), self._without_ups():
             out = await monitoring.check_prometheus()
         self.assertEqual(out["alerts"], [
             "BACKUP REPO WARNING: rsync.net main: 2 source(s) without a snapshot in 36h",
@@ -276,7 +282,7 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
         ])
 
     async def test_no_kopia_metrics_yields_no_backup_lines(self):
-        with self.run_check({}):
+        with self.run_check({}), self._without_ups():
             out = await monitoring.check_prometheus()
         self.assertEqual(out, {"alerts": [], "info": []})
 

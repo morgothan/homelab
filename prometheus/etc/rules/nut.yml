@@ -1,0 +1,11 @@
+groups:
+  - name: nut
+    rules:
+      - alert: NUTDataStale
+        expr: up{job="nut"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NUT UPS telemetry unavailable"
+          description: "Prometheus cannot scrape NUT UPS data (job 'nut') for 2 minutes; check the Eaton Network-M3 card and the nut container."

@@ -67,6 +67,10 @@ async def _check_ups(client: httpx.AsyncClient) -> tuple[list, list]:
         _prom_query(client, 'nut_ups_status{status="LB"}'),
     )
     if not charge_r:
+        alerts.append(
+            "UPS TELEMETRY UNAVAILABLE: Prometheus has no nut_battery_charge series; "
+            "NUT exporter scrape is failing (check the Eaton Network-M3 card and the nut container)"
+        )
         return alerts, info
     charge    = _prom_val(charge_r)
     runtime_m = int(_prom_val(runtime_r) / 60)
