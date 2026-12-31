@@ -1,12 +1,23 @@
 # DeepSeek-V4.1-Flash-1214 on Mia's 2x DGX Spark recipe (LIVE since 2026-12-15)
 
 Upstream recipe: `MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks` (checkout `~/mia1214` on spark1, main @ `67f7fe4b` at cutover).
-**v1.6.1 since 2026-12-23** (`1035d44`, patches 0001-0135; image `…-84df67098562`, 25.1 GB; ~73 min downtime, first multi-stage
+**v1.7.0 since 2026-12-31** (`a80ec72`, patches 0001-0190; image `…-ee8598540662`, 25.2 GB; 27 min downtime: base image pulled while
+serving, then `BUILD_JOBS=16 ./scripts/prepare.sh`, 21 min): unoffered DSML tool calls are returned as `tool_calls` instead of raw markup (0136),
+background NVMe session writes (0157-0158), bounded Engram I/O waits (0165, #295). The engine turns on `SESSION_ASYNC`, `L39_PRUNE`,
+`PF_OVERLAP_DIRECT` and longer prediction copies itself. Opt-in knobs, A/B tested the same day: **on** `PREFETCH_LATE`, `GM_AHEAD`, `PF_ROUTER_SPLIT`
+(prefill 3148 -> 3366 tok/s at 32K, long read beside a writer 24.1 -> 21.0 s) and `ENGRAM_X8` (~+3% at 4 streams, ~+9% writing beside a long read, +150 MiB/rank);
+**off** `ENGRAM_ASYNC` (no gain with 1 or 2 lanes). With them, 2x160K + vision + tools at once: all correct, lowest MemAvailable 3.14 / 6.27 GiB.
+A/B scripts: `~/upd170/round.sh <label> KEY=VAL...` (restart takes ~2.6 min when nothing has to be built). `SESSION_DISK_KEEP=all` in `local.sh`
+because v1.7.0 otherwise `rm -rf`s older session-cache folders at start. Clean bench vs v1.6.1: 32K prefill 2947 -> 3180 tok/s, C=4 119 -> 127 tok/s,
+decode ~57 (same). After it: smoke 5/5, vision_order 22/22, forced unoffered calls 4/4 parsed, gates only `drafted_equals_serial`, 2x160K needles 2/2
+with MemAvailable never under 3.76 / 6.47 GiB, worst serving point 4.15 GiB (rank 0); MemAvailable 5.7 / 8.0 GiB right after start, 4.2 / 7.1 after the tests. Raw data: `~/upd170/` on spark1.
+Rollback: `sudo systemctl stop dsv41-mia && git checkout v1.6.1 && sudo systemctl start dsv41-mia` (image `…-84df67098562` kept on both nodes);
+`git switch main` before the next update.
+Previously **v1.6.1 since 2026-12-23** (`1035d44`, patches 0001-0135; image `…-84df67098562`, 25.1 GB; ~73 min downtime, first multi-stage
 Docker build from cold cache): forced tool grammar `$ref`/`$defs` (0123), `tool_choice:none` strips DSML (0124), CUDA graph capture
 survives a failed capture (0134-0135), session-restore crash fix (0119). All new knobs opt-in and left off. Do NOT use
 `VISION_ON_WORKER=auto`: spark2 idles >1 GiB freer, so auto moves vision there (the 12-15 memguard-floor setup). After it: smoke 5/5,
 gates only `drafted_equals_serial`, fleet-doctor PASS, worst serving point 4.34 (rank 0) / 6.03 GiB (rank 1), idle ~5.2 / 6.4 GiB.
-Rollback: `git checkout v1.5.2` + restart (image `…-d8a2bd6625aa` kept on both nodes); `git switch main` before the next update.
 Previously **v1.5.2 since 2026-12-20** (`f8a3630`, patches 0001-0118; image `…-d8a2bd6625aa`; ~41 min downtime): engine memory reclaim defaults
 (`ENGINE_NCCL_TRIM`, `ENGINE_MALLOC_TUNING`, `ARENA=pack`, `EX_STACKS`, `STREAM_LAZY`, all active on both ranks), RoCE extended verbs (0111),
 tool-call/DSML and image-cache fixes. After it: smoke 5/5, vision_order 22/22, fleet-doctor PASS, 195K needle correct cold and cached,
@@ -17,7 +28,7 @@ untested idea if it hits us: `ROCE_EXT_VERBS=0` in `local.sh` + restart.
 Previously **v1.4.2 since 2026-12-17** (`e3eaf5b`, patches 0001-0093; image `…-61b951c4bf15`): content-keyed image rows in the prompt
 cache (0088), image-aware prefill pieces + opt-in `SESSION_MARKS` (0090-0092, we keep the default 0), Codex hardening (0093).
 After it: smoke 5/5, gates only `drafted_equals_serial` (expected), rank 0 worst serving point 4.37 GiB, idle ~5 GiB free/node.
-Older images (v1.4.2 and before) are gone from both nodes, so going back past v1.5.2 means a rebuild with `prepare.sh`.
+Older images (v1.5.2 and before) are gone from both nodes, so going back past v1.6.1 means a rebuild with `prepare.sh`.
 Previously **v1.4.1 since 2026-12-16** (`3f1096c`, patches 0001-0087; image `…-a602cf1f5f27`): adaptive prefill pieces + SSE pacer (0077-0078),
 concurrency race and host-cache leak fixes (0079-0080), RoCE boot barrier (0083-0084). After it: smoke 5/5, 2x160K needles 2/2,
 burst 135 s (was 119: smaller prefill pieces while another stream is active), cached re-ask 2.8 s, lowest MemAvailable
@@ -58,9 +69,10 @@ tail ~/.cache/dsv41-tensorfold/logs/memguard.log
 ## Update (the news probe flags new commits on Mia's main)
 ```bash
 cd ~/mia1214 && git fetch --tags && git log --oneline HEAD..origin/main   # read CHANGELOG.md too, and diff scripts/config.sh for new defaults
+docker pull nvcr.io/nvidia/pytorch:26.07-py3   # BASE_IMAGE in scripts/config.sh; if missing, pull while still serving
 sudo systemctl stop dsv41-mia              # stop BEFORE building: too little free memory beside the model
 git merge --ff-only <tag>                  # e.g. v1.5.2; pins what you reviewed
-./scripts/prepare.sh                       # run in tmux; needed by hand (the unit sets PREPARE=0); wait for "Preparation complete!"
+BUILD_JOBS=16 ./scripts/prepare.sh         # run in tmux; needed by hand (the unit sets PREPARE=0); wait for "Preparation complete!"
 sudo systemctl start dsv41-mia                                      # then smoke.py + gates.py --model deepseek-v4.1-flash
 ```
 If a new default would change our deviations above, `local.sh` wins; re-check memory after big changes
