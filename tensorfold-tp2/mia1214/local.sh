@@ -9,7 +9,7 @@ HF_CACHE=$HOME/.cache/huggingface
 PORT=8000
 SERVED_NAME=deepseek-v4.1-flash
 THINKING=0                        # homelab default since the vLLM days; clients opt in per request
-VISION_ON_WORKER=0   # back on the head: spark2 idled at 2.6 GiB and hit the 2.0 floor with vision there (2x160K, 2026-12-15)
+VISION_ON_WORKER=1   # on spark2 since 2027-01-01 (v1.7.2): PREFILL_FAST left spark1 at 2.24 GiB in the stress test with vision local; 4.86 / 3.52 GiB with it there. Unloads after 60 s idle
 POOL_TOKENS=1572864   # 1.5M shared (384x4096). 2M did not fit: worst point rank0 1.74 (vision local) / rank1 <2.0 (vision there), floor 2.0
 
 # DSML delimiter-slip mitigation (upstream #311): lower sampling for long tool-heavy sessions.
@@ -19,8 +19,10 @@ TOP_P=0.95
 # v1.7.0 deletes older session-cache folders at start by default; keep them, prune by hand.
 SESSION_DISK_KEEP=all
 
-# v1.7.0 opt-in speed knobs, same output bits (A/B 2026-12-31, ~/upd170). ENGRAM_ASYNC (1 and 2 lanes) gave nothing: left off.
-PREFETCH_LATE=1
+# Speed knobs, same output bits (A/B 2026-12-31 ~/upd170, 2027-01-01 ~/upd172).
+PREFILL_FAST=1         # v1.7.2: prefill +26% (8K) to +46% (128K). 2 is lossy. Refuses to start with PREFETCH_LATE=1 or PF_ROUTER_SPLIT=1
+PREFETCH_LATE=0        # replaced by PREFILL_FAST
+PF_ROUTER_SPLIT=0      # replaced by PREFILL_FAST
+PF_OVERLAP_DIRECT=0    # rules out upstream #395 (PREFILL_FAST crash); drop when #397 is merged
 GM_AHEAD=1
-PF_ROUTER_SPLIT=1      # these three: prefill +7-8%, long read beside a writer 24.1 -> 21.0 s
 ENGRAM_X8=1            # +150 MiB/rank; ~+3% at 4 streams, ~+9% writing beside a long read

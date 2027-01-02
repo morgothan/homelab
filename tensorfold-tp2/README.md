@@ -1,5 +1,7 @@
 # TensorFold TP2 lane: DeepSeek-V4.1-Flash-1017 on spark1 + spark2
 
+> **RETIRED 2027-01-01: the weights and caches for this were deleted from both sparks.** Going back needs a re-download and a cache rebuild.
+
 > **SUPERSEDED 2026-10-28** by the v0.7.3 lane in [`v073/`](v073/README.md) (2.5 bpw quant, structured output, 1M context, 8 streams). This file documents the v0.6.1 lane, which is now the rollback path.
 
 A **trial replacement** for the live vLLM/sparkrun backend (`sparkrun-deepseek`, DeepSeek V4 Flash 0731). It serves

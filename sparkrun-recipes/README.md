@@ -1,5 +1,7 @@
 # sparkrun-recipes
 
+> **RETIRED 2027-01-01: the weights and caches for this were deleted from both sparks.** Going back needs a re-download.
+
 vLLM inference recipes for the `spark1` + `spark2` DGX Spark cluster. These are
 `sparkrun` recipe-v2 files (`sparkrun recipe validate <file>`).
 

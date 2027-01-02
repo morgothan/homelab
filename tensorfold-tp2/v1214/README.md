@@ -66,7 +66,7 @@ at idle (the v0.6.1 2.9 bpw lane soaked fine at 2.4-3.6). earlyoom stays `-m 1 -
 - `portainer-agent` stopped with `--restart=no` on both sparks (not needed; `./dc.sh up -d` there would bring it back). `dozzle-agent` was stopped too, then restored the same night (`--restart=always`) for live logs.
 - 2x160K re-run: lowest MemAvailable spark1 4.76 GiB (was 3.1), spark2 7.0 GiB (was 5.0); needles 2/2, burst == solo.
 
-## Rollback (~1 min, v0.7.4 1017 lane untouched)
+## Rollback to the 1017 lane: no longer possible (weights deleted 2027-01-01)
 ```bash
 ssh nat@spark.${LOCAL} 'sudo cp ~/tf1017/tensorfold-tp2.service.v074 /etc/systemd/system/tensorfold-tp2.service && sudo systemctl daemon-reload && sudo systemctl restart tensorfold-tp2 && ~/tf1017/v073/lane/serve.sh check'
 ```

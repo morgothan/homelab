@@ -1,5 +1,7 @@
 # TensorFold TP2 v0.7.3 lane: DeepSeek-V4.1-Flash-1017 2.5 bpw on spark1 + spark2
 
+> **RETIRED 2027-01-01: the weights and caches for this were deleted from both sparks.** Going back needs a re-download and a cache rebuild. Still used: `~/tf1017/v073/{engine-bin-v074,kit}`, by the 1214 lane (`../v1214/`).
+
 **LIVE since 2026-10-28 18:35 UTC.** Replaced the v0.6.1 lane (`../`, LibertAI 2.9 bpw on engine branch
 `deepseek-v41-zig`). The endpoint is the same: `spark.${LOCAL}:8000/v1`, served as `deepseek-v4.1-flash`, with the
 alias `deepseek-v4-flash-0731`.

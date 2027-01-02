@@ -1,7 +1,19 @@
 # DeepSeek-V4.1-Flash-1214 on Mia's 2x DGX Spark recipe (LIVE since 2026-12-15)
 
 Upstream recipe: `MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks` (checkout `~/mia1214` on spark1, main @ `67f7fe4b` at cutover).
-**v1.7.0 since 2026-12-31** (`a80ec72`, patches 0001-0190; image `…-ee8598540662`, 25.2 GB; 27 min downtime: base image pulled while
+**v1.7.2 since 2027-01-01** (`308cad0`, patches 0001-0201; image `...-1f5d50cd95b3`, 25.2 GB; 32 min downtime, 5 of them a script bug, plus two ~3 min
+restarts): tool-call fixes (0191 forced calls cut at `<`, 0192 structured output no longer blocks auto tool calls, 0196 malformed DSML recovery) and
+`L2PF_X_MB=9`. Same settings = same speed as v1.7.0. Then **`PREFILL_FAST=1`** (0197-0201, bit-exact): prefill 8K 3283 -> 4093, 32K 3391 -> 4521,
+128K 3049 -> 4444 tok/s (64K 3271 -> 4499 with vision on spark1); C=4 133 -> 136, decode 59 -> 62, long read beside a writer 20.8 -> 19.2 s, writer unchanged.
+It replaces `PREFETCH_LATE` and `PF_ROUTER_SPLIT` (the launcher refuses the combination). `PREFILL_FAST=2` is lossy: not used. `PF_OVERLAP_DIRECT=0` guards
+against upstream #395 (crash on prompts >= 1024 rows with KV_FP4 or 2.5bpw packs, neither is ours); drop it once #397 is merged.
+**Vision moved to spark2** (`VISION_ON_WORKER=1`): with it on spark1 the 2x153K + vision + tools stress test fell to 2.24 GiB there (memguard floor 2.0);
+now 4.86 / 3.52 GiB. spark1 also stopped falling under the 3.5 GiB graph floor (1000+ "under the memory floor" warnings a day before, 0 after).
+First image after 60 s idle is slower (the sidecar unloads). Checks: smoke 5/5, vision_order 22/22, needles 2/2, unoffered calls 4/4, fleet-doctor PASS,
+gates only `drafted_equals_serial`. Scripts and raw data: `~/upd172/` on spark1 (`round.sh <label> KEY=VAL...`, `checks.sh`).
+Rollback: `sudo systemctl stop dsv41-mia && git checkout v1.7.0 && cp ~/upd172/local.sh.v170 scripts/local.sh && sudo systemctl start dsv41-mia`
+(image `...-ee8598540662` kept; same prepared weights); `git switch main` before the next update.
+Previously **v1.7.0 since 2026-12-31** (`a80ec72`, patches 0001-0190; image `…-ee8598540662`, 25.2 GB; 27 min downtime: base image pulled while
 serving, then `BUILD_JOBS=16 ./scripts/prepare.sh`, 21 min): unoffered DSML tool calls are returned as `tool_calls` instead of raw markup (0136),
 background NVMe session writes (0157-0158), bounded Engram I/O waits (0165, #295). The engine turns on `SESSION_ASYNC`, `L39_PRUNE`,
 `PF_OVERLAP_DIRECT` and longer prediction copies itself. Opt-in knobs, A/B tested the same day: **on** `PREFETCH_LATE`, `GM_AHEAD`, `PF_ROUTER_SPLIT`
@@ -11,12 +23,10 @@ A/B scripts: `~/upd170/round.sh <label> KEY=VAL...` (restart takes ~2.6 min when
 because v1.7.0 otherwise `rm -rf`s older session-cache folders at start. Clean bench vs v1.6.1: 32K prefill 2947 -> 3180 tok/s, C=4 119 -> 127 tok/s,
 decode ~57 (same). After it: smoke 5/5, vision_order 22/22, forced unoffered calls 4/4 parsed, gates only `drafted_equals_serial`, 2x160K needles 2/2
 with MemAvailable never under 3.76 / 6.47 GiB, worst serving point 4.15 GiB (rank 0); MemAvailable 5.7 / 8.0 GiB right after start, 4.2 / 7.1 after the tests. Raw data: `~/upd170/` on spark1.
-Rollback: `sudo systemctl stop dsv41-mia && git checkout v1.6.1 && sudo systemctl start dsv41-mia` (image `…-84df67098562` kept on both nodes);
-`git switch main` before the next update.
 Previously **v1.6.1 since 2026-12-23** (`1035d44`, patches 0001-0135; image `…-84df67098562`, 25.1 GB; ~73 min downtime, first multi-stage
 Docker build from cold cache): forced tool grammar `$ref`/`$defs` (0123), `tool_choice:none` strips DSML (0124), CUDA graph capture
-survives a failed capture (0134-0135), session-restore crash fix (0119). All new knobs opt-in and left off. Do NOT use
-`VISION_ON_WORKER=auto`: spark2 idles >1 GiB freer, so auto moves vision there (the 12-15 memguard-floor setup). After it: smoke 5/5,
+survives a failed capture (0134-0135), session-restore crash fix (0119). All new knobs opt-in and left off. (Its advice against
+vision on spark2 is superseded by v1.7.2.) After it: smoke 5/5,
 gates only `drafted_equals_serial`, fleet-doctor PASS, worst serving point 4.34 (rank 0) / 6.03 GiB (rank 1), idle ~5.2 / 6.4 GiB.
 Previously **v1.5.2 since 2026-12-20** (`f8a3630`, patches 0001-0118; image `…-d8a2bd6625aa`; ~41 min downtime): engine memory reclaim defaults
 (`ENGINE_NCCL_TRIM`, `ENGINE_MALLOC_TUNING`, `ARENA=pack`, `EX_STACKS`, `STREAM_LAZY`, all active on both ranks), RoCE extended verbs (0111),
@@ -56,7 +66,8 @@ projections natively, so no nixlab overlay. Engram: packed per rank into `~/.cac
 | PORT / SERVED_NAME | 8000 / deepseek-v4.1-flash + alias 0731 | 8888 / DeepSeek-V4.1-Flash-1214 | no consumer changes |
 | THINKING | 0 | 1 | homelab default; clients opt in |
 | POOL_TOKENS | 1572864 | 1572864 (was 2097152 at cutover) | 2M did not fit on our nodes |
-| VISION_ON_WORKER | 0 | 0 | tried 1: spark2 hit the 2.0 GiB memguard floor during 2x160K |
+| VISION_ON_WORKER | 1 | 0 | `PREFILL_FAST` left spark1 too short with vision there (2026-12-15 it was the other way round; spark2 has ~4 GiB more now) |
+| PREFILL_FAST | 1 | 0 | prefill +26-46%, same output |
 
 ## Operate (on spark1)
 ```bash
