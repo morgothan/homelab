@@ -141,7 +141,7 @@ def _ssh_run(outputs):
 class UpsCollectorTests(unittest.TestCase):
     def test_missing_ups_metrics_raise_telemetry_alert(self):
         async def no_data(_client, _statement):
-            return []
+            return [{"metric": {}, "value": ["0", "1"]}] if _statement.startswith("absent(") else []
 
         with patch.object(monitoring, "_prom_query", no_data):
             alerts, info = asyncio.run(monitoring._check_ups(MagicMock()))

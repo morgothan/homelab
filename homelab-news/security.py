@@ -329,7 +329,9 @@ async def check_docker_logs(
         except asyncio.TimeoutError:
             log.warning("Timeout fetching logs for %s", c.name)
             raw_lines = []
-        return _collect_issues(c.name, raw_lines)
+        # CPU-bound regex work over a full day of logs: on the event loop it stalls
+        # every other collector past its HTTP timeout.
+        return await asyncio.to_thread(_collect_issues, c.name, raw_lines)
 
     results = await asyncio.gather(*(_process(c) for c in containers), return_exceptions=True)
     for result in results:

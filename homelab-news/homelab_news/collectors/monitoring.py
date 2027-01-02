@@ -43,7 +43,7 @@ async def _prom_query(client: httpx.AsyncClient, query: str) -> list[dict]:
         if data.get("status") == "success":
             return data["data"]["result"]
     except Exception as e:
-        log.debug("Prometheus query failed (%s): %s", query[:50], e)
+        log.warning("Prometheus query failed (%s): %r", query[:50], e)
     return []
 
 
@@ -67,6 +67,11 @@ async def _check_ups(client: httpx.AsyncClient) -> tuple[list, list]:
         _prom_query(client, 'nut_ups_status{status="LB"}'),
     )
     if not charge_r:
+        # _prom_query also returns [] when the request itself fails; absent() only
+        # returns a sample when Prometheus answered and the series is really gone.
+        if not await _prom_query(client, "absent(nut_battery_charge)"):
+            log.warning("UPS check skipped: Prometheus query failed")
+            return alerts, info
         alerts.append(
             "UPS TELEMETRY UNAVAILABLE: Prometheus has no nut_battery_charge series; "
             "NUT exporter scrape is failing (check the Eaton Network-M3 card and the nut container)"

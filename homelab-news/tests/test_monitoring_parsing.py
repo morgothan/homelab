@@ -145,12 +145,10 @@ class PrometheusCheckTests(unittest.IsolatedAsyncioTestCase):
             out = await monitoring.check_prometheus()
         self.assertEqual(out["alerts"], ["UPS LOW BATTERY: u at 90%, 10m remaining"])
 
-    async def test_failed_queries_yield_ups_telemetry_alert(self):
-        with self.run_check({}, fail=("",)):
+    async def test_failed_queries_do_not_claim_telemetry_loss(self):
+        with self.run_check({}, fail=("",)), self.assertLogs(monitoring.log, level="WARNING"):
             out = await monitoring.check_prometheus()
-        self.assertEqual(out["info"], [])
-        self.assertEqual(len(out["alerts"]), 1)
-        self.assertIn("UPS TELEMETRY UNAVAILABLE", out["alerts"][0])
+        self.assertEqual(out, {"alerts": [], "info": []})
 
     async def test_sub_check_exception_is_logged_not_fatal(self):
         data = {"sonarr_queue_count": [_vec(1)], "sonarr_queue_error": [_vec(0)],
